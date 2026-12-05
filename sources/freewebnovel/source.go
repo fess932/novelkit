@@ -61,6 +61,12 @@ func WithRetries(n int) Option { return func(s *Source) { s.br.retries = n } }
 // Empty means look for an installed one, and download Chromium if there is none.
 func WithBrowser(path string) Option { return func(s *Source) { s.br.bin = path } }
 
+// WithRemoteBrowser drives a Chrome that is already running elsewhere, such as
+// a headless-shell container, instead of starting one: url is its DevTools
+// address, http://chrome:9222 or ws://.... The source opens one tab in it and
+// closes only that tab when done, and reconnects if that browser restarts.
+func WithRemoteBrowser(url string) Option { return func(s *Source) { s.br.remote = url } }
+
 // WithVisibleBrowser opens a real window instead of running headless. Useful
 // when Cloudflare will not let a headless browser through: the check can then
 // be passed by hand and the download carries on.

@@ -126,6 +126,10 @@ An installed Chrome or Edge is found on its own; `--browser <path>` (or
 downloaded once. The browser starts only when a freewebnovel book is asked for
 and closes when the tool exits.
 
+A browser already running elsewhere — a `chromedp/headless-shell` container, say —
+is driven with `freewebnovel.WithRemoteBrowser("http://chrome:9222")` instead: one tab
+is opened in it and closed when done, and a restarted browser is reconnected to.
+
 If Cloudflare stops a headless browser, `--show-browser` opens a real window:
 pass the check by hand and the download carries on.
 

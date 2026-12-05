@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,7 @@ import (
 // at a time with a pause between them, like the other sources.
 type browser struct {
 	bin       string // path to Chrome; empty means look it up, or download Chromium
+	remote    string // DevTools address of a browser running elsewhere; empty means start one
 	show      bool   // a visible window, e.g. to get past a challenge by hand
 	baseDelay time.Duration
 	jitter    time.Duration
@@ -55,6 +58,9 @@ func (br *browser) emit(n Notice) {
 func (br *browser) start() error {
 	if br.started {
 		return nil
+	}
+	if br.remote != "" {
+		return br.connect()
 	}
 	bin := br.bin
 	if bin == "" {
@@ -93,15 +99,79 @@ func (br *browser) start() error {
 		l.Kill()
 		return fmt.Errorf("freewebnovel: opening a tab: %w", err)
 	}
+	disguise(page)
+	br.lnch, br.b, br.page, br.started = l, b, page, true
+	return nil
+}
 
-	// Headless Chrome announces itself in the User-Agent; say what a normal one says.
+// connect attaches to the browser at br.remote. Called with br.mu held.
+//
+// Chrome answers its DevTools HTTP endpoints only to a Host header that is an
+// IP address or localhost, so a container name is resolved here first.
+func (br *browser) connect() error {
+	addr, err := byIP(br.remote)
+	if err != nil {
+		return fmt.Errorf("freewebnovel: browser address %s: %w", br.remote, err)
+	}
+	ws := addr
+	if !strings.HasPrefix(addr, "ws") {
+		if ws, err = launcher.ResolveURL(addr); err != nil {
+			return fmt.Errorf("freewebnovel: no browser answers at %s: %w", br.remote, err)
+		}
+	}
+	b := rod.New().ControlURL(ws)
+	if err := b.Connect(); err != nil {
+		return fmt.Errorf("freewebnovel: connecting to the browser at %s: %w", br.remote, err)
+	}
+	page, err := b.Page(proto.TargetCreateTarget{URL: "about:blank"})
+	if err != nil {
+		return fmt.Errorf("freewebnovel: opening a tab at %s: %w", br.remote, err)
+	}
+	disguise(page)
+	br.lnch, br.b, br.page, br.started = nil, b, page, true
+	return nil
+}
+
+func byIP(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	host, port := u.Hostname(), u.Port()
+	if host == "" || host == "localhost" || net.ParseIP(host) != nil {
+		return raw, nil
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil || len(ips) == 0 {
+		return "", fmt.Errorf("resolving %s: %w", host, err)
+	}
+	ip := ips[0].String()
+	if ips[0].To4() == nil {
+		ip = "[" + ip + "]"
+	}
+	if port != "" {
+		ip += ":" + port
+	}
+	u.Host = ip
+	return u.String(), nil
+}
+
+// disguise makes headless Chrome say in its User-Agent what a normal one says.
+func disguise(page *rod.Page) {
 	if ua, err := page.Eval(`() => navigator.userAgent`); err == nil {
 		clean := strings.ReplaceAll(ua.Value.Str(), "HeadlessChrome", "Chrome")
 		_ = proto.NetworkSetUserAgentOverride{UserAgent: clean, AcceptLanguage: "en-US,en;q=0.9"}.Call(page)
 	}
+}
 
-	br.lnch, br.b, br.page, br.started = l, b, page, true
-	return nil
+// drop forgets a remote browser after a failure, so the next request connects
+// again: it may have been restarted. Called with br.mu held.
+func (br *browser) drop() {
+	if br.remote == "" || !br.started {
+		return
+	}
+	_ = br.page.Close()
+	br.started = false
 }
 
 // close shuts the browser down. Safe to call more than once and when it never started.
@@ -110,6 +180,10 @@ func (br *browser) close() error {
 	defer br.mu.Unlock()
 	if !br.started {
 		return nil
+	}
+	if br.lnch == nil {
+		br.started = false
+		return br.page.Close()
 	}
 	err := br.b.Close()
 	br.lnch.Kill()
@@ -157,8 +231,12 @@ func (br *browser) visit(ctx context.Context, url, ready, extract string, out an
 			return err
 		}
 		lastErr = err
+		br.drop()
 		if attempt >= br.retries {
 			return lastErr
+		}
+		if err := br.start(); err != nil {
+			lastErr = err
 		}
 		wait := min(time.Duration(1<<uint(attempt+1))*time.Second, 30*time.Second)
 		br.emit(Notice{Kind: "retry", Message: err.Error(), Wait: wait, Attempt: attempt + 1})
