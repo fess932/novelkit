@@ -6,7 +6,12 @@ command-line tool built on top of it.
 The core knows nothing about any particular site. A new site is plugged in by
 implementing one interface; everything else — caching, resumable downloads, book
 assembly, image compression — is already written and behaves the same for every
-source. So far ranobelib.me is supported.
+source. Supported so far:
+
+| Site | Language | Notes |
+| --- | --- | --- |
+| ranobelib.me | Russian | several translations per book; some titles need an account token |
+| freewebnovel.com | English | read through a real browser (see below) |
 
 ```sh
 go install github.com/fess932/novelkit/cmd/novelkit@latest   # the tool
@@ -17,13 +22,15 @@ go get github.com/fess932/novelkit                           # the library
 
 | What | Why | Required |
 | --- | --- | --- |
-| Go 1.24+ | building | yes |
+| Go 1.26+ | building | yes |
 | `golang.org/x/net` | parsing chapter HTML | yes |
 | `golang.org/x/image` | scaling illustrations | yes |
 | `github.com/gen2brain/jpegli` | JPEG encoding (libjxl in WASM) | yes |
+| `github.com/go-rod/rod` | driving Chrome for freewebnovel.com | yes |
+| Chrome, Chromium or Edge | freewebnovel.com only | downloaded if missing |
 
-No external programs at all: no ImageMagick, no ffmpeg, no cgo. Compression
-happens entirely in-process.
+No ImageMagick, no ffmpeg, no cgo: compression happens entirely in-process.
+The one external program is a browser, and only for freewebnovel.com.
 
 # The tool
 
@@ -103,6 +110,28 @@ This is a credential of an existing session — nothing here signs in for you, a
 no password is ever involved. Keep it in the environment rather than in shell
 history, and treat it as carefully as a password.
 
+### freewebnovel.com and the browser
+
+This site cannot be read with a plain HTTP client: the chapter list is paged by
+a script, and a chapter's paragraphs may arrive shuffled, to be put back in
+order by another script in the reader's browser. So the tool drives a real
+Chrome, headless, and takes the text only once the page's scripts have run.
+
+```sh
+novelkit https://freewebnovel.com/novel/shadow-slave --from 1 --to 50
+```
+
+An installed Chrome or Edge is found on its own; `--browser <path>` (or
+`NOVELKIT_BROWSER`) points at another one, and with none at all Chromium is
+downloaded once. The browser starts only when a freewebnovel book is asked for
+and closes when the tool exits.
+
+If Cloudflare stops a headless browser, `--show-browser` opens a real window:
+pass the check by hand and the download carries on.
+
+The site has a single text per book — no competing translations — so there is
+no translation to choose, and the books come out in English.
+
 ### Stopping and resuming
 
 A download stops at the first unrecoverable error, keeping what it already has:
@@ -139,6 +168,8 @@ translation, not the chapter numbers printed on the site.
 | `--refresh-meta` | refresh the blurb, author and genres |
 | `--resume [dir]` / `--list-jobs` | resuming and the job list |
 | `--token <token>` | token of a signed-in session; some titles are invisible without it |
+| `--browser <path>` | the Chrome/Chromium/Edge to drive for freewebnovel |
+| `--show-browser` | a visible browser window, e.g. to pass a Cloudflare check |
 | `--yes` | no questions |
 
 # The library
@@ -151,6 +182,7 @@ translation, not the chapter numbers printed on the site.
 | `job` | job cache, resuming, assembling from cache | no |
 | `imagex` | scaling and re-compressing pictures | no |
 | `sources/ranobelib` | ranobelib.me | yes |
+| `sources/freewebnovel` | freewebnovel.com, through a browser | yes |
 | `cmd/novelkit` | the tool | — |
 
 The layers are independent: take only the EPUB writer, only the markup parser, or
@@ -292,7 +324,8 @@ indents, justified text, hyphenation.
 The words the builder writes into the book — "Table of contents", "Volume",
 "Annotation" and so on — follow the book's language, which its source reports in
 `novel.Book.Language`. ranobelib.me serves Russian translations, so its books come
-out with Оглавление, Том and Глава without anyone asking.
+out with Оглавление, Том and Глава without anyone asking; freewebnovel.com
+reports `en`, so its books get Table of contents, Volume and Chapter.
 
 `epub.LabelsFor(lang)` exposes the same lookup, and setting `Book.Labels`
 explicitly overrides it:
@@ -308,6 +341,7 @@ go test ./...     # no network: markup, EPUB, a full cycle against a fake source
 go test -race ./...
 
 RANOBELIB_LIVE=1 go test -run TestLive -v ./sources/ranobelib/   # live run: two chapters
+FREEWEBNOVEL_LIVE=1 go test -run TestLive -v ./sources/freewebnovel/   # same, through Chrome
 ```
 
 The `job` tests run against a fake source that never mentions ranobelib, which

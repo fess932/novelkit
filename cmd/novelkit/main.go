@@ -10,17 +10,23 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/fess932/novelkit/job"
 	"github.com/fess932/novelkit/novel"
+	"github.com/fess932/novelkit/sources/freewebnovel"
 	"github.com/fess932/novelkit/sources/ranobelib"
 )
 
 const help = `novelkit — download books into EPUB
+
+Sites: ranobelib.me (Russian) and freewebnovel.com (English). freewebnovel
+needs a real browser: an installed Chrome or Edge, or Chromium downloaded once.
 
 Usage:
   novelkit                        menu: pick an action and a book from the cache
@@ -49,6 +55,10 @@ Options:
   --list-jobs         list the jobs in the cache
   --token <token>     access token of a signed-in account; some titles need one
                       (or set RANOBELIB_TOKEN)
+  --browser <path>    Chrome/Chromium/Edge to drive for freewebnovel
+                      (default: found automatically; or set NOVELKIT_BROWSER)
+  --show-browser      show the browser window, e.g. to pass a Cloudflare check
+                      by hand
   --yes               no questions (fullest translation, all chapters)
 
 A download stops at the first error; continue it with novelkit --resume
@@ -75,6 +85,8 @@ type options struct {
 	resumeSet   bool
 	yes         bool
 	token       string
+	browser     string
+	showBrowser bool
 
 	args []string
 }
@@ -107,6 +119,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	defer app.close()
 	return app.run(ctx)
 }
 
@@ -138,6 +151,8 @@ func parseFlags() (*options, error) {
 	fs.BoolVar(&o.refreshMeta, "refresh-meta", false, "")
 	fs.BoolVar(&o.yes, "yes", false, "")
 	fs.StringVar(&o.token, "token", os.Getenv("RANOBELIB_TOKEN"), "")
+	fs.StringVar(&o.browser, "browser", os.Getenv("NOVELKIT_BROWSER"), "")
+	fs.BoolVar(&o.showBrowser, "show-browser", false, "")
 
 	// The standard flag package gives up at the first non-flag, while a book
 	// title reads better first. So the arguments are split by hand: flags go to
@@ -147,7 +162,7 @@ func parseFlags() (*options, error) {
 		"edition": true, "branch": true, "edition-name": true, "branch-name": true,
 		"from": true, "to": true, "out": true, "work-dir": true,
 		"delay": true, "jitter": true, "retries": true,
-		"max-image": true, "quality": true, "token": true,
+		"max-image": true, "quality": true, "token": true, "browser": true,
 	}
 
 	var flags []string
@@ -188,25 +203,61 @@ func parseFlags() (*options, error) {
 // errHelp means "the help text was printed, now leave", not a failure.
 var errHelp = errors.New("help")
 
-// app ties the source, the job cache and the output together.
+// app ties the sources, the job cache and the output together.
 type app struct {
-	opts   *options
-	source novel.Source
-	reg    *novel.Registry
+	opts *options
+	reg  *novel.Registry
 }
 
 func newApp(o *options) (*app, error) {
-	src := ranobelib.NewSource(
-		ranobelib.WithThrottle(time.Duration(o.delay)*time.Millisecond, time.Duration(o.jitter)*time.Millisecond),
+	delay, jitter := time.Duration(o.delay)*time.Millisecond, time.Duration(o.jitter)*time.Millisecond
+	reg := &novel.Registry{}
+	reg.Register(ranobelib.NewSource(
+		ranobelib.WithThrottle(delay, jitter),
 		ranobelib.WithRetries(o.retries),
 		ranobelib.WithToken(o.token),
 		ranobelib.WithNotifier(func(n ranobelib.Notice) {
 			fmt.Printf("  · %s\n", n.Message)
 		}),
-	)
-	reg := &novel.Registry{}
-	reg.Register(src)
-	return &app{opts: o, source: src, reg: reg}, nil
+	))
+	// No browser is started until a freewebnovel book is actually asked for.
+	reg.Register(freewebnovel.NewSource(
+		freewebnovel.WithThrottle(delay, jitter),
+		freewebnovel.WithRetries(o.retries),
+		freewebnovel.WithBrowser(o.browser),
+		freewebnovel.WithVisibleBrowser(o.showBrowser),
+		freewebnovel.WithNotifier(func(n freewebnovel.Notice) {
+			fmt.Printf("  · %s\n", n.Message)
+		}),
+	))
+	return &app{opts: o, reg: reg}, nil
+}
+
+// close releases what the sources hold: freewebnovel keeps a browser running.
+func (a *app) close() {
+	for _, s := range a.reg.Sources() {
+		if c, ok := s.(io.Closer); ok {
+			_ = c.Close()
+		}
+	}
+}
+
+// sourceOf finds the source a cached job was downloaded from.
+func (a *app) sourceOf(j *job.Job) (novel.Source, error) {
+	id := j.State().Source.ID
+	src, ok := a.reg.Get(id)
+	if !ok {
+		return nil, fmt.Errorf("the job in %s comes from %q, which this build does not know", j.Dir(), id)
+	}
+	return src, nil
+}
+
+// siteLabel names a source for a person choosing between them, language first.
+func siteLabel(src novel.Source, lang string) string {
+	if lang == "" {
+		return src.ID()
+	}
+	return src.ID() + ", " + lang
 }
 
 func (a *app) run(ctx context.Context) error {

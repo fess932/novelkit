@@ -298,7 +298,7 @@ func (s *Store) Plan(ctx context.Context, src novel.Source, req Request) (*Job, 
 			ID:           src.ID(),
 			BookID:       req.BookID,
 			EditionID:    editionID,
-			EditionLabel: edition.Label(),
+			EditionLabel: editionLabel(edition),
 			BookURL:      book.URL,
 		}
 		j.state.Book = Metadata(book, edition)
@@ -348,13 +348,29 @@ func Metadata(b *novel.Book, edition novel.Edition) epub.Metadata {
 		OriginalTitle: b.OriginalTitle,
 		Language:      language,
 		Authors:       b.Authors,
-		Translators:   edition.Translators(),
+		Translators:   translators(edition),
 		Genres:        b.Genres,
 		Publisher:     b.Publisher,
 		Date:          b.Year,
 		Description:   b.Description,
 		Source:        b.URL,
 	}
+}
+
+// editionLabel and translators leave an edition nothing names empty, rather
+// than calling it "Unknown" in the job list and in the book's credits.
+func editionLabel(e novel.Edition) string {
+	if e.Anonymous() {
+		return ""
+	}
+	return e.Label()
+}
+
+func translators(e novel.Edition) []string {
+	if e.Anonymous() {
+		return nil
+	}
+	return e.Translators()
 }
 
 // RefreshMetadata re-reads the book details. The chapter list and the chosen

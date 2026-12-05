@@ -65,6 +65,13 @@ type Edition struct {
 	Chapters int
 }
 
+// Anonymous reports that nothing names this edition: no teams, no name, no
+// uploaders. That is the usual shape on sites that have no competing
+// translations, where the one edition is simply "the book".
+func (e Edition) Anonymous() bool {
+	return len(e.Teams) == 0 && e.Name == "" && len(e.Uploaders) == 0
+}
+
 // Label is the edition's caption for humans.
 func (e Edition) Label() string {
 	switch {

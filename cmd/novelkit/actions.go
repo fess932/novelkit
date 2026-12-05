@@ -14,13 +14,13 @@ import (
 
 // fresh handles a run with a book in the arguments: a link, a slug or a title.
 func (a *app) fresh(ctx context.Context, input string) error {
-	bookID, err := a.resolveBook(ctx, input)
+	src, bookID, err := a.resolveBook(ctx, input)
 	if err != nil {
 		return err
 	}
 
-	fmt.Println("Reading the book page…")
-	book, err := a.source.Book(ctx, bookID)
+	fmt.Printf("Reading the book page (%s)…\n", src.ID())
+	book, err := src.Book(ctx, bookID)
 	if err != nil {
 		return err
 	}
@@ -33,9 +33,14 @@ func (a *app) fresh(ctx context.Context, input string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Translation: %s — %d chapters\n", edition.Label(), edition.Chapters)
+	if edition.Anonymous() {
+		// A site without competing translations: there is nothing to name.
+		fmt.Printf("%s [%s] — %d chapters\n", book.Title, siteLabel(src, book.Language), edition.Chapters)
+	} else {
+		fmt.Printf("Translation: %s — %d chapters\n", edition.Label(), edition.Chapters)
+	}
 
-	from, to, err := a.chooseRange(ctx, bookID, edition)
+	from, to, err := a.chooseRange(ctx, src, bookID, edition)
 	if err != nil {
 		return err
 	}
@@ -44,7 +49,7 @@ func (a *app) fresh(ctx context.Context, input string) error {
 	if err != nil {
 		return err
 	}
-	j, err := store.Plan(ctx, a.source, job.Request{
+	j, err := store.Plan(ctx, src, job.Request{
 		BookID:     bookID,
 		EditionID:  edition.ID,
 		From:       from,
@@ -62,34 +67,58 @@ func (a *app) fresh(ctx context.Context, input string) error {
 	return a.process(ctx, j, out)
 }
 
-// resolveBook turns a link, a slug or a title into a book identifier.
-func (a *app) resolveBook(ctx context.Context, input string) (string, error) {
-	if _, id, err := a.reg.Resolve(input); err == nil {
-		return id, nil
+// resolveBook turns a link, a slug or a title into a source and a book identifier.
+func (a *app) resolveBook(ctx context.Context, input string) (novel.Source, string, error) {
+	src, id, err := a.reg.Resolve(input)
+	switch {
+	case err == nil:
+		return src, id, nil
+	case errors.Is(err, novel.ErrBadReference):
+		// A link to a known site, just not to a book: searching for the
+		// address as a title would only confuse.
+		return nil, "", fmt.Errorf("%w — the link should lead to a book page", err)
 	}
 
 	fmt.Printf("Searching for %q…\n", input)
-	found, err := a.source.Search(ctx, input)
+	found, err := a.reg.SearchAll(ctx, input)
 	if err != nil {
-		return "", err
-	}
-	if len(found) == 0 {
-		return "", fmt.Errorf("nothing found for %q", input)
-	}
-	if a.opts.yes || !interactive() {
-		fmt.Printf("Picked: %s\n", found[0].Title)
-		return found[0].ID, nil
+		return nil, "", err
 	}
 
-	items := make([]Item, 0, min(len(found), 15))
-	for _, b := range found[:min(len(found), 15)] {
-		items = append(items, Item{Label: b.Title, Hint: "(" + b.OriginalTitle + ")"})
+	// Every site gets its share of the list, in registration order.
+	const perSite = 10
+	type hit struct {
+		src  novel.Source
+		book novel.Book
+	}
+	var hits []hit
+	for _, s := range a.reg.Sources() {
+		books := found[s.ID()]
+		for _, b := range books[:min(len(books), perSite)] {
+			hits = append(hits, hit{s, b})
+		}
+	}
+	if len(hits) == 0 {
+		return nil, "", fmt.Errorf("nothing found for %q", input)
+	}
+	if a.opts.yes || !interactive() {
+		fmt.Printf("Picked: %s [%s]\n", hits[0].book.Title, siteLabel(hits[0].src, hits[0].book.Language))
+		return hits[0].src, hits[0].book.ID, nil
+	}
+
+	items := make([]Item, 0, len(hits))
+	for _, h := range hits {
+		hint := "[" + siteLabel(h.src, h.book.Language) + "]"
+		if o := h.book.OriginalTitle; o != "" && o != h.book.Title {
+			hint = "(" + o + ") " + hint
+		}
+		items = append(items, Item{Label: h.book.Title, Hint: hint})
 	}
 	idx, err := selectItem("Which book?", items, 0)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
-	return found[idx].ID, nil
+	return hits[idx].src, hits[idx].book.ID, nil
 }
 
 func (a *app) showEditions(book *novel.Book) error {
@@ -183,7 +212,7 @@ func (a *app) chooseEdition(book *novel.Book) (novel.Edition, error) {
 }
 
 // chooseRange asks for a chapter range unless the flags already set one.
-func (a *app) chooseRange(ctx context.Context, bookID string, edition novel.Edition) (int, int, error) {
+func (a *app) chooseRange(ctx context.Context, src novel.Source, bookID string, edition novel.Edition) (int, int, error) {
 	from, to := a.opts.from, a.opts.to
 	if from != 0 || to != 0 || a.opts.yes || !interactive() {
 		return from, to, nil
@@ -191,7 +220,7 @@ func (a *app) chooseRange(ctx context.Context, bookID string, edition novel.Edit
 
 	total := edition.Chapters
 	if total == 0 {
-		list, err := a.source.Chapters(ctx, bookID, edition.ID)
+		list, err := src.Chapters(ctx, bookID, edition.ID)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -293,7 +322,7 @@ func (a *app) pickJob(store *job.Store, onlyUnfinished bool) (*job.Job, error) {
 		st, p := j.State(), j.Progress()
 		items = append(items, Item{
 			Label: st.Book.Title,
-			Hint:  fmt.Sprintf("— %d/%d chapters, %s", p.Done, p.Total, st.Source.EditionLabel),
+			Hint:  fmt.Sprintf("— %d/%d chapters, %s", p.Done, p.Total, jobOrigin(st)),
 		})
 	}
 	idx, err := selectItem("Which book?", items, 0)
@@ -305,8 +334,12 @@ func (a *app) pickJob(store *job.Store, onlyUnfinished bool) (*job.Job, error) {
 
 // process downloads what is missing (unless --build-only) and assembles the book.
 func (a *app) process(ctx context.Context, j *job.Job, out string) error {
+	src, err := a.sourceOf(j)
+	if err != nil {
+		return err
+	}
 	if a.opts.refreshMeta {
-		if err := j.RefreshMetadata(ctx, a.source); err != nil {
+		if err := j.RefreshMetadata(ctx, src); err != nil {
 			fmt.Printf("  ! could not refresh the metadata: %v\n", err)
 		} else {
 			fmt.Println("Metadata refreshed from the book page.")
@@ -314,7 +347,7 @@ func (a *app) process(ctx context.Context, j *job.Job, out string) error {
 	}
 
 	st, p := j.State(), j.Progress()
-	fmt.Printf("\nBook: %s\n", st.Book.Title)
+	fmt.Printf("\nBook: %s [%s]\n", st.Book.Title, siteLabel(src, st.Book.Language))
 	if st.Source.EditionLabel != "" {
 		fmt.Printf("Translation: %s\n", st.Source.EditionLabel)
 	}
@@ -326,7 +359,7 @@ func (a *app) process(ctx context.Context, j *job.Job, out string) error {
 
 	if !a.opts.buildOnly {
 		fmt.Printf("Pause between requests: %d-%d ms\n\n", a.opts.delay, a.opts.delay+a.opts.jitter)
-		err := j.Download(ctx, a.source, job.DownloadOptions{
+		err := j.Download(ctx, src, job.DownloadOptions{
 			OnChapter: func(e job.Event) {
 				line := fmt.Sprintf("  [%3d%%] %d/%d  %s",
 					e.Progress.Done*100/max(e.Progress.Total, 1), e.Progress.Done, e.Progress.Total, e.Chapter.Title())
@@ -365,7 +398,7 @@ func (a *app) process(ctx context.Context, j *job.Job, out string) error {
 		fmt.Printf("  shrinking illustrations: %d px on the longer side, quality %d\n", a.opts.maxImage, a.opts.quality)
 	}
 
-	res, err := j.BuildFile(ctx, a.source, out, opts)
+	res, err := j.BuildFile(ctx, src, out, opts)
 	if err != nil {
 		return err
 	}
@@ -396,7 +429,7 @@ func (a *app) showJobs() error {
 	}
 	for _, j := range jobs {
 		st, p := j.State(), j.Progress()
-		fmt.Printf("%s\n    %s — %d/%d chapters, translation: %s\n", j.Dir(), st.Book.Title, p.Done, p.Total, st.Source.EditionLabel)
+		fmt.Printf("%s\n    %s — %d/%d chapters, %s\n", j.Dir(), st.Book.Title, p.Done, p.Total, jobOrigin(st))
 	}
 	return nil
 }
@@ -471,6 +504,19 @@ func (a *app) askCompress() bool {
 		return true
 	}
 	return confirm("\nShrink illustrations? (the book gets several times lighter)", true)
+}
+
+// jobOrigin says where a job came from: the site and language, and the
+// translation when the site has several.
+func jobOrigin(st job.State) string {
+	s := st.Source.ID
+	if st.Book.Language != "" {
+		s += ", " + st.Book.Language
+	}
+	if st.Source.EditionLabel != "" {
+		s += ", translation: " + st.Source.EditionLabel
+	}
+	return s
 }
 
 func mb(n int64) float64 { return float64(n) / 1024 / 1024 }
