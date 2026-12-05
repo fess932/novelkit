@@ -97,8 +97,22 @@ func (h HTML) PlainText() string {
 	return collapse(b.String())
 }
 
+// leafBlocks hold text: their content is trimmed, and an empty paragraph is
+// kept as a scene break, the same way ProseMirror paragraphs are written.
+var leafBlocks = map[string]bool{
+	"p": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"li": true, "td": true, "th": true, "figcaption": true,
+}
+
+// boxBlocks hold other blocks: each gets a line of its own.
+var boxBlocks = map[string]bool{
+	"blockquote": true, "ul": true, "ol": true, "figure": true,
+	"table": true, "thead": true, "tbody": true, "tr": true,
+}
+
 type htmlRenderer struct {
 	images novel.ImageResolver
+	pre    int // inside <pre>: whitespace is content there
 }
 
 func (r *htmlRenderer) children(b *strings.Builder, n *html.Node) {
@@ -107,10 +121,51 @@ func (r *htmlRenderer) children(b *strings.Builder, n *html.Node) {
 	}
 }
 
+// inner renders a node's children on their own, trimmed of the spaces and line
+// breaks sites leave at the edges of a block.
+func (r *htmlRenderer) inner(n *html.Node) string {
+	var b strings.Builder
+	r.children(&b, n)
+	return strings.Trim(b.String(), " ")
+}
+
+// squeeze turns every run of source whitespace — spaces, tabs, line breaks —
+// into one space, as a browser would. A no-break space is content, not layout,
+// so it stays.
+func squeeze(s string) string {
+	var b strings.Builder
+	space := false
+	for _, c := range s {
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' {
+			space = true
+			continue
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteRune(c)
+	}
+	if space {
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
 func (r *htmlRenderer) node(b *strings.Builder, n *html.Node) {
 	switch n.Type {
 	case html.TextNode:
-		b.WriteString(esc(n.Data))
+		if r.pre > 0 {
+			b.WriteString(esc(n.Data))
+			return
+		}
+		text := squeeze(n.Data)
+		// At the start of a line — after a block, or at the very top — leading
+		// whitespace is indentation, not text.
+		if b.Len() == 0 || strings.HasSuffix(b.String(), "\n") {
+			text = strings.TrimLeft(text, " ")
+		}
+		b.WriteString(esc(text))
 		return
 	case html.ElementNode:
 		// handled below
@@ -148,12 +203,54 @@ func (r *htmlRenderer) node(b *strings.Builder, n *html.Node) {
 
 	if voidTags[tag] {
 		b.WriteString("<" + tag + "/>")
+		if tag == "hr" {
+			b.WriteString("\n")
+		}
+		return
+	}
+
+	switch {
+	case tag == "pre":
+		r.pre++
+		b.WriteString("<pre>")
+		r.children(b, n)
+		b.WriteString("</pre>\n")
+		r.pre--
+		return
+	case leafBlocks[tag]:
+		blockStart(b)
+		s := r.inner(n)
+		if tag == "p" && s == "" {
+			// An empty paragraph is a scene break on these sites, so keep it.
+			b.WriteString("<p class=\"empty\"> </p>\n")
+			return
+		}
+		b.WriteString("<" + tag + ">" + s + "</" + tag + ">\n")
+		return
+	case boxBlocks[tag]:
+		blockStart(b)
+		b.WriteString("<" + tag + ">\n" + strings.TrimSpace(r.inner(n)) + "\n</" + tag + ">\n")
 		return
 	}
 
 	b.WriteString("<" + tag + ">")
 	r.children(b, n)
 	b.WriteString("</" + tag + ">")
+}
+
+// blockStart puts a block on a line of its own, dropping the space that
+// whatever inline text came before it may have ended with.
+func blockStart(b *strings.Builder) {
+	s := b.String()
+	if s == "" || strings.HasSuffix(s, "\n") {
+		return
+	}
+	trimmed := strings.TrimRight(s, " ")
+	b.Reset()
+	b.WriteString(trimmed)
+	if trimmed != "" {
+		b.WriteString("\n")
+	}
 }
 
 func (r *htmlRenderer) image(b *strings.Builder, n *html.Node) {

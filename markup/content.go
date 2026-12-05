@@ -82,7 +82,8 @@ func collapse(s string) string {
 	out := make([]string, 0, len(lines))
 	blank := 0
 	for _, l := range lines {
-		l = strings.TrimRight(l, " \t")
+		// Indentation at either end of a line is layout, not text.
+		l = strings.Trim(l, " \t")
 		if strings.TrimSpace(l) == "" {
 			blank++
 			if blank > 1 {

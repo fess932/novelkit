@@ -151,3 +151,41 @@ func TestDocumentInsideString(t *testing.T) {
 		t.Errorf("a document inside a string parsed as %q", got)
 	}
 }
+
+// Sites pad their markup with spaces and line breaks. However they do it, the
+// book gets the same tidy paragraphs, whichever markup the chapter came in.
+func TestHTMLWhitespaceNormalised(t *testing.T) {
+	raw := "<h4>Title</h4>\n<p> First line,\n   still the first.\n</p><p> Second <em>one</em> .\r\n</p>\n\n" +
+		"<p> </p><p>   </p><blockquote>\n  <p> quoted </p>\n</blockquote><pre>  keep\n   this</pre>"
+	got := markup.HTML(raw).XHTML(nil)
+	want := "<h4>Title</h4>\n" +
+		"<p>First line, still the first.</p>\n" +
+		"<p>Second <em>one</em> .</p>\n" +
+		"<p> </p>\n" +
+		"<p class=\"empty\"> </p>\n" +
+		"<blockquote>\n<p>quoted</p>\n</blockquote>\n" +
+		"<pre>  keep\n   this</pre>"
+	if got != want {
+		t.Errorf("got:\n%q\nwant:\n%q", got, want)
+	}
+
+	// The same text as a ProseMirror document comes out the same way.
+	doc := `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"First line, still the first."}]}]}`
+	pm := markup.ProseMirror(json.RawMessage(doc), nil).XHTML(nil)
+	if !strings.Contains(got, pm) {
+		t.Errorf("HTML and ProseMirror disagree: %q is not in\n%s", pm, got)
+	}
+
+	if text := markup.HTML(raw).PlainText(); strings.HasPrefix(text, " ") || strings.Contains(text, "\n First") || strings.Contains(text, "\n Second") {
+		t.Errorf("plain text keeps the padding:\n%q", text)
+	}
+}
+
+// Inline text next to a block keeps its words apart and loses the edge spaces.
+func TestHTMLInlineBeforeBlock(t *testing.T) {
+	got := markup.HTML("loose <b>text</b> <p>para</p> tail").XHTML(nil)
+	want := "loose <strong>text</strong>\n<p>para</p>\ntail"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
