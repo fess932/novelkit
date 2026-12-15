@@ -19,9 +19,7 @@ import (
 
 	"github.com/fess932/novelkit/job"
 	"github.com/fess932/novelkit/novel"
-	"github.com/fess932/novelkit/sources/bqgrar"
-	"github.com/fess932/novelkit/sources/freewebnovel"
-	"github.com/fess932/novelkit/sources/ranobelib"
+	"github.com/fess932/novelkit/sources/all"
 )
 
 const help = `novelkit — download books into EPUB
@@ -211,51 +209,20 @@ type app struct {
 }
 
 func newApp(o *options) (*app, error) {
-	delay, jitter := time.Duration(o.delay)*time.Millisecond, time.Duration(o.jitter)*time.Millisecond
 	reg := &novel.Registry{}
-	reg.Register(ranobelib.NewSource(
-		ranobelib.WithThrottle(delay, jitter),
-		ranobelib.WithRetries(o.retries),
-		ranobelib.WithToken(o.token),
-		ranobelib.WithNotifier(func(n ranobelib.Notice) {
-			fmt.Printf("  · %s\n", n.Message)
-		}),
-	))
 	// Browser sources start only when a book is actually requested.
-	reg.Register(freewebnovel.NewSource(
-		freewebnovel.WithThrottle(delay, jitter),
-		freewebnovel.WithRetries(o.retries),
-		freewebnovelBrowser(o.browser),
-		freewebnovel.WithVisibleBrowser(o.showBrowser),
-		freewebnovel.WithNotifier(func(n freewebnovel.Notice) {
-			fmt.Printf("  · %s\n", n.Message)
-		}),
-	))
-	reg.Register(bqgrar.NewSource(
-		bqgrar.WithThrottle(delay, jitter),
-		bqgrar.WithRetries(o.retries),
-		bqgrarBrowser(o.browser),
-		bqgrar.WithVisibleBrowser(o.showBrowser),
-		bqgrar.WithNotifier(func(n bqgrar.Notice) { fmt.Printf("  · %s\n", n.Message) }),
-	))
+	for _, site := range all.New(all.Options{
+		Delay:          time.Duration(o.delay) * time.Millisecond,
+		Jitter:         time.Duration(o.jitter) * time.Millisecond,
+		Retries:        o.retries,
+		Browser:        o.browser,
+		ShowBrowser:    o.showBrowser,
+		RanobelibToken: o.token,
+		Notify:         func(_ string, n all.Notice) { fmt.Printf("  · %s\n", n.Message) },
+	}) {
+		reg.Register(site.Source)
+	}
 	return &app{opts: o, reg: reg}, nil
-}
-
-// Browser URLs attach to an existing Docker Chrome instead of launching one.
-func remoteBrowser(address string) bool {
-	return strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://") || strings.HasPrefix(address, "ws://") || strings.HasPrefix(address, "wss://")
-}
-func freewebnovelBrowser(address string) freewebnovel.Option {
-	if remoteBrowser(address) {
-		return freewebnovel.WithRemoteBrowser(address)
-	}
-	return freewebnovel.WithBrowser(address)
-}
-func bqgrarBrowser(address string) bqgrar.Option {
-	if remoteBrowser(address) {
-		return bqgrar.WithRemoteBrowser(address)
-	}
-	return bqgrar.WithBrowser(address)
 }
 
 // close releases browser tabs owned by the sources.

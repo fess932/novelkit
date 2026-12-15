@@ -207,6 +207,8 @@ translation, not the chapter numbers printed on the site.
 | `imagex` | scaling and re-compressing pictures | no |
 | `sources/ranobelib` | ranobelib.me | yes |
 | `sources/freewebnovel` | freewebnovel.com, through a browser | yes |
+| `sources/bqgrar` | bqgrar.cc, through a browser | yes |
+| `sources/all` | every source above, built with shared options and the language of its books; a program that takes its sources from here reads a new site with no change of its own | yes |
 | `cmd/novelkit` | the tool | — |
 
 The layers are independent: take only the EPUB writer, only the markup parser, or
