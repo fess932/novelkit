@@ -371,6 +371,36 @@ func TestPlanRejectsEmptyEdition(t *testing.T) {
 	}
 }
 
+func TestAnEmptyEditionAllowedBuildsAPlaceholder(t *testing.T) {
+	src, store := setup(t)
+	ctx := context.Background()
+	j, err := store.Plan(ctx, src, job.Request{BookID: "book-1", EditionID: "empty", AllowEmpty: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Download(ctx, src, job.DownloadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "book.epub")
+	res, err := j.BuildFile(ctx, src, out, job.BuildOptions{})
+	if err != nil || res.Chapters != 1 {
+		t.Fatalf("built %+v, %v", res, err)
+	}
+	data, _ := os.ReadFile(out)
+	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := r.Open("OEBPS/text/ch0001.xhtml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(f)
+	if !strings.Contains(string(page), "Главы ещё переводятся") {
+		t.Errorf("the placeholder page:\n%s", page)
+	}
+}
+
 // A job remembers its source and refuses to be driven by another one.
 func TestJobRejectsForeignSource(t *testing.T) {
 	src, store := setup(t)

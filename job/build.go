@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"fmt"
+	"html"
 	"io"
 	"os"
 	"path/filepath"
@@ -148,6 +149,9 @@ func (j *Job) Build(ctx context.Context, src novel.Source, w io.Writer, opts Bui
 		})
 	}
 
+	if len(st.Chapters) == 0 {
+		book.Chapters = append(book.Chapters, epub.Chapter{Title: labels.Pending, Body: "<p>" + html.EscapeString(labels.Pending) + "</p>"})
+	}
 	if len(book.Chapters) == 0 {
 		return res, fmt.Errorf("job: no chapters downloaded, nothing to assemble")
 	}

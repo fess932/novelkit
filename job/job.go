@@ -100,6 +100,9 @@ type Request struct {
 	From, To int
 	// WithImages turns on downloading illustrations and the cover.
 	WithImages bool
+	// AllowEmpty plans a book whose list has no chapters yet, such as a
+	// translation that has not started; it builds with a placeholder page.
+	AllowEmpty bool
 }
 
 // Store is the directory jobs live in.
@@ -225,7 +228,7 @@ func (s *Store) Plan(ctx context.Context, src novel.Source, req Request) (*Job, 
 	if err != nil {
 		return nil, err
 	}
-	if len(chapters) == 0 {
+	if len(chapters) == 0 && !req.AllowEmpty {
 		return nil, fmt.Errorf("job: the selected translation has no chapters")
 	}
 
@@ -248,10 +251,12 @@ func (s *Store) Plan(ctx context.Context, src novel.Source, req Request) (*Job, 
 	if to <= 0 || to > len(chapters) {
 		to = len(chapters)
 	}
-	if from > to {
-		return nil, fmt.Errorf("job: empty chapter range %d-%d", from, to)
+	if len(chapters) > 0 {
+		if from > to {
+			return nil, fmt.Errorf("job: empty chapter range %d-%d", from, to)
+		}
+		chapters = chapters[from-1 : to]
 	}
-	chapters = chapters[from-1 : to]
 
 	dir := filepath.Join(s.root, dirName(src.ID(), req.BookID, editionID))
 	for _, sub := range []string{"chapters", "assets"} {

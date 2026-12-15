@@ -25,6 +25,8 @@ type Labels struct {
 	// Start names the landmark pointing at the first chapter.
 	Start         string
 	UnknownAuthor string
+	// Pending stands in for the text of a book that has no chapters yet.
+	Pending string
 }
 
 // LabelsFor returns the wording for a language tag, falling back to
@@ -44,7 +46,7 @@ var labelsByLanguage = map[string]Labels{
 	"zh": {
 		TableOfContents: "目录", Annotation: "内容简介", Author: "作者",
 		Translation: "译者", Year: "年份", Genres: "分类", Source: "来源",
-		Cover: "封面", Chapter: "章节", Volume: "卷", Start: "开始阅读", UnknownAuthor: "佚名",
+		Cover: "封面", Chapter: "章节", Volume: "卷", Start: "开始阅读", UnknownAuthor: "佚名", Pending: "章节尚未就绪",
 	},
 	"ru": {
 		TableOfContents: "Оглавление",
@@ -59,6 +61,7 @@ var labelsByLanguage = map[string]Labels{
 		Volume:          "Том",
 		Start:           "Начало",
 		UnknownAuthor:   "Неизвестный автор",
+		Pending:         "Главы ещё переводятся",
 	},
 }
 
@@ -76,6 +79,7 @@ var DefaultLabels = Labels{
 	Volume:          "Volume",
 	Start:           "Start",
 	UnknownAuthor:   "Unknown author",
+	Pending:         "Chapters are on their way",
 }
 
 func (l Labels) withDefaults() Labels {
@@ -96,6 +100,7 @@ func (l Labels) withDefaults() Labels {
 		{&l.Volume, d.Volume},
 		{&l.Start, d.Start},
 		{&l.UnknownAuthor, d.UnknownAuthor},
+		{&l.Pending, d.Pending},
 	} {
 		if *f.dst == "" {
 			*f.dst = f.def
