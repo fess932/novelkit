@@ -19,14 +19,15 @@ import (
 
 	"github.com/fess932/novelkit/job"
 	"github.com/fess932/novelkit/novel"
+	"github.com/fess932/novelkit/sources/bqgrar"
 	"github.com/fess932/novelkit/sources/freewebnovel"
 	"github.com/fess932/novelkit/sources/ranobelib"
 )
 
 const help = `novelkit — download books into EPUB
 
-Sites: ranobelib.me (Russian) and freewebnovel.com (English). freewebnovel
-needs a real browser: an installed Chrome or Edge, or Chromium downloaded once.
+Sites: ranobelib.me (Russian), freewebnovel.com (English), bqgrar.cc (Chinese).
+Browser sources need a real browser: an installed Chrome or Edge, or Chromium downloaded once.
 
 Usage:
   novelkit                        menu: pick an action and a book from the cache
@@ -55,7 +56,7 @@ Options:
   --list-jobs         list the jobs in the cache
   --token <token>     access token of a signed-in account; some titles need one
                       (or set RANOBELIB_TOKEN)
-  --browser <path>    Chrome/Chromium/Edge to drive for freewebnovel
+  --browser <path|url> Chrome executable or remote DevTools URL
                       (default: found automatically; or set NOVELKIT_BROWSER)
   --show-browser      show the browser window, e.g. to pass a Cloudflare check
                       by hand
@@ -220,20 +221,44 @@ func newApp(o *options) (*app, error) {
 			fmt.Printf("  · %s\n", n.Message)
 		}),
 	))
-	// No browser is started until a freewebnovel book is actually asked for.
+	// Browser sources start only when a book is actually requested.
 	reg.Register(freewebnovel.NewSource(
 		freewebnovel.WithThrottle(delay, jitter),
 		freewebnovel.WithRetries(o.retries),
-		freewebnovel.WithBrowser(o.browser),
+		freewebnovelBrowser(o.browser),
 		freewebnovel.WithVisibleBrowser(o.showBrowser),
 		freewebnovel.WithNotifier(func(n freewebnovel.Notice) {
 			fmt.Printf("  · %s\n", n.Message)
 		}),
 	))
+	reg.Register(bqgrar.NewSource(
+		bqgrar.WithThrottle(delay, jitter),
+		bqgrar.WithRetries(o.retries),
+		bqgrarBrowser(o.browser),
+		bqgrar.WithVisibleBrowser(o.showBrowser),
+		bqgrar.WithNotifier(func(n bqgrar.Notice) { fmt.Printf("  · %s\n", n.Message) }),
+	))
 	return &app{opts: o, reg: reg}, nil
 }
 
-// close releases what the sources hold: freewebnovel keeps a browser running.
+// Browser URLs attach to an existing Docker Chrome instead of launching one.
+func remoteBrowser(address string) bool {
+	return strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://") || strings.HasPrefix(address, "ws://") || strings.HasPrefix(address, "wss://")
+}
+func freewebnovelBrowser(address string) freewebnovel.Option {
+	if remoteBrowser(address) {
+		return freewebnovel.WithRemoteBrowser(address)
+	}
+	return freewebnovel.WithBrowser(address)
+}
+func bqgrarBrowser(address string) bqgrar.Option {
+	if remoteBrowser(address) {
+		return bqgrar.WithRemoteBrowser(address)
+	}
+	return bqgrar.WithBrowser(address)
+}
+
+// close releases browser tabs owned by the sources.
 func (a *app) close() {
 	for _, s := range a.reg.Sources() {
 		if c, ok := s.(io.Closer); ok {

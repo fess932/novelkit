@@ -41,6 +41,11 @@ func LabelsFor(lang string) Labels {
 // labelsByLanguage holds the built-in wording. Callers with another language set
 // Book.Labels themselves.
 var labelsByLanguage = map[string]Labels{
+	"zh": {
+		TableOfContents: "目录", Annotation: "内容简介", Author: "作者",
+		Translation: "译者", Year: "年份", Genres: "分类", Source: "来源",
+		Cover: "封面", Chapter: "章节", Volume: "卷", Start: "开始阅读", UnknownAuthor: "佚名",
+	},
 	"ru": {
 		TableOfContents: "Оглавление",
 		Annotation:      "Аннотация",

@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fess932/novelkit/internal/browser"
 	"github.com/fess932/novelkit/markup"
 	"github.com/fess932/novelkit/novel"
 )
@@ -39,42 +40,37 @@ const DefaultSiteURL = "https://freewebnovel.com"
 
 // Notice tells the caller that the source is waiting or retrying. Worth showing
 // to a user, so a long pause does not look like a hang.
-type Notice struct {
-	Kind    string // "retry", "challenge", "browser"
-	Message string
-	Wait    time.Duration
-	Attempt int
-}
+type Notice = browser.Notice
 
 // Option configures a source.
 type Option func(*Source)
 
 // WithThrottle sets the pause between page loads: base plus a random addition up to jitter.
 func WithThrottle(base, jitter time.Duration) Option {
-	return func(s *Source) { s.br.baseDelay, s.br.jitter = base, jitter }
+	return func(s *Source) { s.br.BaseDelay, s.br.Jitter = base, jitter }
 }
 
 // WithRetries sets how many times a failed page load is retried.
-func WithRetries(n int) Option { return func(s *Source) { s.br.retries = n } }
+func WithRetries(n int) Option { return func(s *Source) { s.br.Retries = n } }
 
 // WithBrowser points at the Chrome (or Chromium, or Edge) executable to drive.
 // Empty means look for an installed one, and download Chromium if there is none.
-func WithBrowser(path string) Option { return func(s *Source) { s.br.bin = path } }
+func WithBrowser(path string) Option { return func(s *Source) { s.br.Bin = path } }
 
 // WithRemoteBrowser drives a Chrome that is already running elsewhere, such as
 // a headless-shell container, instead of starting one: url is its DevTools
 // address, http://chrome:9222 or ws://.... The source opens one tab in it and
 // closes only that tab when done, and reconnects if that browser restarts.
-func WithRemoteBrowser(url string) Option { return func(s *Source) { s.br.remote = url } }
+func WithRemoteBrowser(url string) Option { return func(s *Source) { s.br.Remote = url } }
 
 // WithVisibleBrowser opens a real window instead of running headless. Useful
 // when Cloudflare will not let a headless browser through: the check can then
 // be passed by hand and the download carries on.
-func WithVisibleBrowser(show bool) Option { return func(s *Source) { s.br.show = show } }
+func WithVisibleBrowser(show bool) Option { return func(s *Source) { s.br.Show = show } }
 
 // WithPageTimeout caps how long a single page may take to become readable,
 // a Cloudflare check included.
-func WithPageTimeout(d time.Duration) Option { return func(s *Source) { s.br.timeout = d } }
+func WithPageTimeout(d time.Duration) Option { return func(s *Source) { s.br.Timeout = d } }
 
 // WithSiteURL is for mirrors.
 func WithSiteURL(u string) Option {
@@ -82,14 +78,14 @@ func WithSiteURL(u string) Option {
 }
 
 // WithNotifier subscribes the caller to wait and retry notices.
-func WithNotifier(fn func(Notice)) Option { return func(s *Source) { s.br.notify = fn } }
+func WithNotifier(fn func(Notice)) Option { return func(s *Source) { s.br.Notify = fn } }
 
 // Source implements novel.Source for freewebnovel.com.
 //
 // It owns a browser: call Close when done with it.
 type Source struct {
 	site string
-	br   *browser
+	br   *browser.Browser
 
 	mu    sync.Mutex
 	books map[string]*bookPage // the book page, read once per run
@@ -98,27 +94,22 @@ type Source struct {
 // NewSource creates a source. The browser is started on first use.
 func NewSource(opts ...Option) *Source {
 	s := &Source{
-		site: DefaultSiteURL,
-		br: &browser{
-			baseDelay: 1500 * time.Millisecond,
-			jitter:    700 * time.Millisecond,
-			retries:   4,
-			timeout:   90 * time.Second,
-		},
+		site:  DefaultSiteURL,
+		br:    browser.New(),
 		books: map[string]*bookPage{},
 	}
 	for _, o := range opts {
 		o(s)
 	}
-	if s.br.show && s.br.timeout < 5*time.Minute {
+	if s.br.Show && s.br.Timeout < 5*time.Minute {
 		// A person solving a check by hand needs more than a minute and a half.
-		s.br.timeout = 5 * time.Minute
+		s.br.Timeout = 5 * time.Minute
 	}
 	return s
 }
 
 // Close shuts the browser down, if it was ever started.
-func (s *Source) Close() error { return s.br.close() }
+func (s *Source) Close() error { return s.br.Close() }
 
 // ID implements novel.Source.
 func (s *Source) ID() string { return SourceID }
@@ -195,7 +186,7 @@ func (s *Source) Search(ctx context.Context, query string) ([]novel.Book, error)
 		Chapters int      `json:"chapters"`
 	}
 	u := s.site + "/search?keyword=" + url.QueryEscape(query)
-	if err := s.br.visit(ctx, u, jsSearchReady, jsSearch, &found); err != nil {
+	if err := s.br.Visit(ctx, u, jsSearchReady, jsSearch, &found); err != nil {
 		return nil, err
 	}
 	out := make([]novel.Book, 0, len(found))
@@ -247,7 +238,7 @@ func (s *Source) bookPage(ctx context.Context, bookID string) (*bookPage, error)
 	}
 
 	var p bookPage
-	if err := s.br.visit(ctx, s.bookURL(bookID), jsBookReady, jsBook, &p); err != nil {
+	if err := s.br.Visit(ctx, s.bookURL(bookID), jsBookReady, jsBook, &p); err != nil {
 		return nil, wrapNotFound(err)
 	}
 	if p.Title == "" {
@@ -270,9 +261,9 @@ func (s *Source) Chapters(ctx context.Context, bookID, editionID string) ([]nove
 	}
 	// The list requests are same-origin calls made by the page; make sure the
 	// tab is on the site, which it is not when the book page came from memory.
-	if !s.br.onSite(s.site) {
+	if !s.br.OnSite(s.site) {
 		var ignored bookPage
-		if err := s.br.visit(ctx, s.bookURL(bookID), jsBookReady, jsBook, &ignored); err != nil {
+		if err := s.br.Visit(ctx, s.bookURL(bookID), jsBookReady, jsBook, &ignored); err != nil {
 			return nil, wrapNotFound(err)
 		}
 	}
@@ -290,7 +281,7 @@ func (s *Source) Chapters(ctx context.Context, bookID, editionID string) ([]nove
 		}
 		path := "/novel/" + bookID
 		what := fmt.Sprintf("chapter list, page %d", page)
-		if err := s.br.eval(ctx, what, jsChapterPage, &res, path, page, pageSize); err != nil {
+		if err := s.br.Eval(ctx, what, jsChapterPage, &res, path, page, pageSize); err != nil {
 			return nil, err
 		}
 		for _, it := range res.Items {
@@ -345,7 +336,7 @@ func (s *Source) Chapter(ctx context.Context, bookID, editionID string, ci novel
 		Title string `json:"title"`
 		HTML  string `json:"html"`
 	}
-	if err := s.br.visit(ctx, u, jsChapterReady, jsChapter, &got); err != nil {
+	if err := s.br.Visit(ctx, u, jsChapterReady, jsChapter, &got); err != nil {
 		return nil, wrapNotFound(err)
 	}
 	switch got.State {
@@ -394,9 +385,9 @@ func (s *Source) Fetch(ctx context.Context, rawURL string) ([]byte, string, erro
 	base, _ := url.Parse(s.site + "/")
 	target = base.ResolveReference(target)
 
-	if !s.br.onSite(s.site) {
+	if !s.br.OnSite(s.site) {
 		var ignored struct{}
-		if err := s.br.visit(ctx, s.site+"/", `() => !!document.body`, `() => ({})`, &ignored); err != nil {
+		if err := s.br.Visit(ctx, s.site+"/", `() => !!document.body`, `() => ({})`, &ignored); err != nil {
 			return nil, "", err
 		}
 	}
@@ -406,7 +397,7 @@ func (s *Source) Fetch(ctx context.Context, rawURL string) ([]byte, string, erro
 		Type   string `json:"type"`
 		Data   string `json:"data"`
 	}
-	if err := s.br.eval(ctx, "picture "+target.String(), jsFetch, &res, target.String()); err != nil {
+	if err := s.br.Eval(ctx, "picture "+target.String(), jsFetch, &res, target.String()); err != nil {
 		return nil, "", err
 	}
 	switch {
@@ -424,7 +415,7 @@ func (s *Source) Fetch(ctx context.Context, rawURL string) ([]byte, string, erro
 
 // wrapNotFound turns the browser's "Page not found" into novel.ErrNotFound.
 func wrapNotFound(err error) error {
-	if errors.Is(err, errNotFound) {
+	if errors.Is(err, browser.ErrNotFound) {
 		return fmt.Errorf("%w: %w", novel.ErrNotFound, err)
 	}
 	return err

@@ -215,3 +215,10 @@ func TestExplicitLabelsWin(t *testing.T) {
 		t.Errorf("an empty field should fall back to the defaults:\n%s", nav)
 	}
 }
+
+func TestChineseLabels(t *testing.T) {
+	labels := epub.LabelsFor("zh-CN")
+	if labels.TableOfContents != "目录" || labels.Annotation != "内容简介" || labels.Start != "开始阅读" {
+		t.Fatalf("Chinese labels: %+v", labels)
+	}
+}

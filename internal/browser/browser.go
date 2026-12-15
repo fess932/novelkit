@@ -1,4 +1,5 @@
-package freewebnovel
+// Package browser drives the real Chrome shared by browser-backed sources.
+package browser
 
 import (
 	"context"
@@ -27,15 +28,15 @@ import (
 // Chrome is started on first use, not when the source is created, so a program
 // that merely registers the source never spawns a browser. Requests go out one
 // at a time with a pause between them, like the other sources.
-type browser struct {
-	bin       string // path to Chrome; empty means look it up, or download Chromium
-	remote    string // DevTools address of a browser running elsewhere; empty means start one
-	show      bool   // a visible window, e.g. to get past a challenge by hand
-	baseDelay time.Duration
-	jitter    time.Duration
-	retries   int
-	timeout   time.Duration
-	notify    func(Notice)
+type Browser struct {
+	Bin       string // path to Chrome; empty means look it up, or download Chromium
+	Remote    string // DevTools address of a browser running elsewhere; empty means start one
+	Show      bool   // a visible window, e.g. to get past a challenge by hand
+	BaseDelay time.Duration
+	Jitter    time.Duration
+	Retries   int
+	Timeout   time.Duration
+	Notify    func(Notice)
 
 	mu      sync.Mutex // one page load at a time
 	lnch    *launcher.Launcher
@@ -45,24 +46,24 @@ type browser struct {
 	started bool
 }
 
-// errNotFound is what a "Page not found" page turns into.
-var errNotFound = errors.New("page not found")
+// ErrNotFound is what a "Page not found" page turns into.
+var ErrNotFound = errors.New("page not found")
 
-func (br *browser) emit(n Notice) {
-	if br.notify != nil {
-		br.notify(n)
+func (br *Browser) emit(n Notice) {
+	if br.Notify != nil {
+		br.Notify(n)
 	}
 }
 
 // start launches Chrome. Called with br.mu held.
-func (br *browser) start() error {
+func (br *Browser) start() error {
 	if br.started {
 		return nil
 	}
-	if br.remote != "" {
+	if br.Remote != "" {
 		return br.connect()
 	}
-	bin := br.bin
+	bin := br.Bin
 	if bin == "" {
 		if path, ok := launcher.LookPath(); ok {
 			bin = path
@@ -72,60 +73,60 @@ func (br *browser) start() error {
 		br.emit(Notice{Kind: "browser", Message: "no Chrome found: downloading Chromium (once)"})
 		path, err := launcher.NewBrowser().Get()
 		if err != nil {
-			return fmt.Errorf("freewebnovel: no Chrome or Edge found and Chromium could not be downloaded: %w", err)
+			return fmt.Errorf("browser: no Chrome or Edge found and Chromium could not be downloaded: %w", err)
 		}
 		bin = path
 	}
 
 	l := launcher.New().
 		Bin(bin).
-		Headless(!br.show).
+		Headless(!br.Show).
 		// Without this the page can tell it is driven by automation, and
 		// Cloudflare is quick to notice.
 		Set("disable-blink-features", "AutomationControlled").
 		Set("window-size", "1280,900")
 	controlURL, err := l.Launch()
 	if err != nil {
-		return fmt.Errorf("freewebnovel: starting the browser (%s): %w", bin, err)
+		return fmt.Errorf("browser: starting the browser (%s): %w", bin, err)
 	}
 	b := rod.New().ControlURL(controlURL)
 	if err := b.Connect(); err != nil {
 		l.Kill()
-		return fmt.Errorf("freewebnovel: connecting to the browser: %w", err)
+		return fmt.Errorf("browser: connecting to the browser: %w", err)
 	}
 	page, err := b.Page(proto.TargetCreateTarget{URL: "about:blank"})
 	if err != nil {
 		_ = b.Close()
 		l.Kill()
-		return fmt.Errorf("freewebnovel: opening a tab: %w", err)
+		return fmt.Errorf("browser: opening a tab: %w", err)
 	}
 	disguise(page)
 	br.lnch, br.b, br.page, br.started = l, b, page, true
 	return nil
 }
 
-// connect attaches to the browser at br.remote. Called with br.mu held.
+// connect attaches to the browser at br.Remote. Called with br.mu held.
 //
 // Chrome answers its DevTools HTTP endpoints only to a Host header that is an
 // IP address or localhost, so a container name is resolved here first.
-func (br *browser) connect() error {
-	addr, err := byIP(br.remote)
+func (br *Browser) connect() error {
+	addr, err := byIP(br.Remote)
 	if err != nil {
-		return fmt.Errorf("freewebnovel: browser address %s: %w", br.remote, err)
+		return fmt.Errorf("browser: browser address %s: %w", br.Remote, err)
 	}
 	ws := addr
 	if !strings.HasPrefix(addr, "ws") {
 		if ws, err = launcher.ResolveURL(addr); err != nil {
-			return fmt.Errorf("freewebnovel: no browser answers at %s: %w", br.remote, err)
+			return fmt.Errorf("browser: no browser answers at %s: %w", br.Remote, err)
 		}
 	}
 	b := rod.New().ControlURL(ws)
 	if err := b.Connect(); err != nil {
-		return fmt.Errorf("freewebnovel: connecting to the browser at %s: %w", br.remote, err)
+		return fmt.Errorf("browser: connecting to the browser at %s: %w", br.Remote, err)
 	}
 	page, err := b.Page(proto.TargetCreateTarget{URL: "about:blank"})
 	if err != nil {
-		return fmt.Errorf("freewebnovel: opening a tab at %s: %w", br.remote, err)
+		return fmt.Errorf("browser: opening a tab at %s: %w", br.Remote, err)
 	}
 	disguise(page)
 	br.lnch, br.b, br.page, br.started = nil, b, page, true
@@ -166,8 +167,8 @@ func disguise(page *rod.Page) {
 
 // drop forgets a remote browser after a failure, so the next request connects
 // again: it may have been restarted. Called with br.mu held.
-func (br *browser) drop() {
-	if br.remote == "" || !br.started {
+func (br *Browser) drop() {
+	if br.Remote == "" || !br.started {
 		return
 	}
 	_ = br.page.Close()
@@ -175,7 +176,7 @@ func (br *browser) drop() {
 }
 
 // close shuts the browser down. Safe to call more than once and when it never started.
-func (br *browser) close() error {
+func (br *Browser) Close() error {
 	br.mu.Lock()
 	defer br.mu.Unlock()
 	if !br.started {
@@ -193,10 +194,10 @@ func (br *browser) close() error {
 }
 
 // wait holds the pause before the next page load. Called with br.mu held.
-func (br *browser) wait(ctx context.Context) error {
-	pause := br.baseDelay
-	if br.jitter > 0 {
-		pause += rand.N(br.jitter)
+func (br *Browser) wait(ctx context.Context) error {
+	pause := br.BaseDelay
+	if br.Jitter > 0 {
+		pause += rand.N(br.Jitter)
 	}
 	if elapsed := time.Since(br.last); elapsed < pause {
 		return sleep(ctx, pause-elapsed)
@@ -211,7 +212,7 @@ func (br *browser) wait(ctx context.Context) error {
 // keeps being polled, which is also how a Cloudflare challenge is sat out.
 // Network failures and pages that never became ready are retried; a missing
 // page is not.
-func (br *browser) visit(ctx context.Context, url, ready, extract string, out any) error {
+func (br *Browser) Visit(ctx context.Context, url, ready, extract string, out any) error {
 	br.mu.Lock()
 	defer br.mu.Unlock()
 	if err := br.start(); err != nil {
@@ -224,7 +225,7 @@ func (br *browser) visit(ctx context.Context, url, ready, extract string, out an
 			return err
 		}
 		err := br.attempt(ctx, url, ready, extract, out)
-		if err == nil || errors.Is(err, errNotFound) || ctx.Err() != nil {
+		if err == nil || errors.Is(err, ErrNotFound) || ctx.Err() != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -232,7 +233,7 @@ func (br *browser) visit(ctx context.Context, url, ready, extract string, out an
 		}
 		lastErr = err
 		br.drop()
-		if attempt >= br.retries {
+		if attempt >= br.Retries {
 			return lastErr
 		}
 		if err := br.start(); err != nil {
@@ -247,16 +248,16 @@ func (br *browser) visit(ctx context.Context, url, ready, extract string, out an
 }
 
 // attempt is one try of visit. Called with br.mu held.
-func (br *browser) attempt(ctx context.Context, url, ready, extract string, out any) error {
+func (br *Browser) attempt(ctx context.Context, url, ready, extract string, out any) error {
 	br.last = time.Now()
-	page := br.page.Context(ctx).Timeout(br.timeout)
+	page := br.page.Context(ctx).Timeout(br.Timeout)
 	defer page.CancelTimeout()
 
 	if err := page.Navigate(url); err != nil {
-		return fmt.Errorf("freewebnovel: opening %s: %w", url, err)
+		return fmt.Errorf("browser: opening %s: %w", url, err)
 	}
 	if err := page.WaitLoad(); err != nil {
-		return fmt.Errorf("freewebnovel: loading %s: %w", url, err)
+		return fmt.Errorf("browser: loading %s: %w", url, err)
 	}
 
 	if err := br.waitReady(ctx, page, url, ready); err != nil {
@@ -265,21 +266,21 @@ func (br *browser) attempt(ctx context.Context, url, ready, extract string, out 
 
 	res, err := page.Eval(extract)
 	if err != nil {
-		return fmt.Errorf("freewebnovel: reading %s: %w", url, err)
+		return fmt.Errorf("browser: reading %s: %w", url, err)
 	}
 	raw, err := json.Marshal(res.Value)
 	if err != nil {
 		return err
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("freewebnovel: reading %s: %w", url, err)
+		return fmt.Errorf("browser: reading %s: %w", url, err)
 	}
 	return nil
 }
 
 // waitReady polls the page until ready() holds. A challenge page keeps the
 // tab busy and then redirects to the real one, so polling sits it out too.
-func (br *browser) waitReady(ctx context.Context, page *rod.Page, url, ready string) error {
+func (br *Browser) waitReady(ctx context.Context, page *rod.Page, url, ready string) error {
 	probe := `() => {
 		const title = document.title || '';
 		if (/^Page not found/i.test(title)) return 'missing';
@@ -293,17 +294,17 @@ func (br *browser) waitReady(ctx context.Context, page *rod.Page, url, ready str
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case err != nil && page.GetContext().Err() != nil:
-			return fmt.Errorf("freewebnovel: %s did not get ready in %v", url, br.timeout)
+			return fmt.Errorf("browser: %s did not get ready in %v", url, br.Timeout)
 		case err != nil:
 			// The page navigated away under us, e.g. a challenge finishing: poll again.
 		case res.Value.Str() == "ready":
 			return nil
 		case res.Value.Str() == "missing":
-			return fmt.Errorf("freewebnovel: %s: %w", url, errNotFound)
+			return fmt.Errorf("browser: %s: %w", url, ErrNotFound)
 		case res.Value.Str() == "challenge" && !challenged:
 			challenged = true
 			msg := "the site is checking the browser (Cloudflare), waiting"
-			if !br.show {
+			if !br.Show {
 				msg += "; if it never passes, try --show-browser"
 			}
 			br.emit(Notice{Kind: "challenge", Message: msg})
@@ -313,7 +314,7 @@ func (br *browser) waitReady(ctx context.Context, page *rod.Page, url, ready str
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return fmt.Errorf("freewebnovel: %s did not get ready in %v", url, br.timeout)
+			return fmt.Errorf("browser: %s did not get ready in %v", url, br.Timeout)
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
@@ -322,7 +323,7 @@ func (br *browser) waitReady(ctx context.Context, page *rod.Page, url, ready str
 // eval runs a script on the page that is already open, with the same pacing
 // and retries as a page load. It is for requests the page itself makes — the
 // chapter list pages, pictures — which then carry the browser's cookies.
-func (br *browser) eval(ctx context.Context, what, js string, out any, args ...any) error {
+func (br *Browser) Eval(ctx context.Context, what, js string, out any, args ...any) error {
 	br.mu.Lock()
 	defer br.mu.Unlock()
 	if err := br.start(); err != nil {
@@ -335,7 +336,7 @@ func (br *browser) eval(ctx context.Context, what, js string, out any, args ...a
 			return err
 		}
 		br.last = time.Now()
-		page := br.page.Context(ctx).Timeout(br.timeout)
+		page := br.page.Context(ctx).Timeout(br.Timeout)
 		res, err := page.Eval(js, args...)
 		page.CancelTimeout()
 		if err == nil {
@@ -348,8 +349,8 @@ func (br *browser) eval(ctx context.Context, what, js string, out any, args ...a
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		lastErr = fmt.Errorf("freewebnovel: %s: %w", what, err)
-		if attempt >= br.retries {
+		lastErr = fmt.Errorf("browser: %s: %w", what, err)
+		if attempt >= br.Retries {
 			return lastErr
 		}
 		wait := min(time.Duration(1<<uint(attempt+1))*time.Second, 30*time.Second)
@@ -362,7 +363,7 @@ func (br *browser) eval(ctx context.Context, what, js string, out any, args ...a
 
 // onSite reports whether the open tab is already on the site, so a same-origin
 // fetch from it will work.
-func (br *browser) onSite(site string) bool {
+func (br *Browser) OnSite(site string) bool {
 	br.mu.Lock()
 	defer br.mu.Unlock()
 	if !br.started {
@@ -384,4 +385,17 @@ func sleep(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// Notice reports a wait, retry, or browser startup to the caller.
+type Notice struct {
+	Kind    string
+	Message string
+	Wait    time.Duration
+	Attempt int
+}
+
+// New creates a browser without starting it.
+func New() *Browser {
+	return &Browser{BaseDelay: 1500 * time.Millisecond, Jitter: 700 * time.Millisecond, Retries: 4, Timeout: 90 * time.Second}
 }

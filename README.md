@@ -12,6 +12,7 @@ source. Supported so far:
 | --- | --- | --- |
 | ranobelib.me | Russian | several translations per book; some titles need an account token |
 | freewebnovel.com | English | read through a real browser (see below) |
+| bqgrar.cc | Chinese | book links; rendered chapters through the same Chrome browser |
 
 ```sh
 go install github.com/fess932/novelkit/cmd/novelkit@latest   # the tool
@@ -26,11 +27,11 @@ go get github.com/fess932/novelkit                           # the library
 | `golang.org/x/net` | parsing chapter HTML | yes |
 | `golang.org/x/image` | scaling illustrations | yes |
 | `github.com/gen2brain/jpegli` | JPEG encoding (libjxl in WASM) | yes |
-| `github.com/go-rod/rod` | driving Chrome for freewebnovel.com | yes |
-| Chrome, Chromium or Edge | freewebnovel.com only | downloaded if missing |
+| `github.com/go-rod/rod` | driving Chrome for browser sources | yes |
+| Chrome, Chromium or Edge | freewebnovel.com and bqgrar.cc | downloaded if missing |
 
 No ImageMagick, no ffmpeg, no cgo: compression happens entirely in-process.
-The one external program is a browser, and only for freewebnovel.com.
+The one external program is a browser, for freewebnovel.com and bqgrar.cc.
 
 # The tool
 
@@ -126,15 +127,34 @@ An installed Chrome or Edge is found on its own; `--browser <path>` (or
 downloaded once. The browser starts only when a freewebnovel book is asked for
 and closes when the tool exits.
 
-A browser already running elsewhere — a `chromedp/headless-shell` container, say —
-is driven with `freewebnovel.WithRemoteBrowser("http://chrome:9222")` instead: one tab
-is opened in it and closed when done, and a restarted browser is reconnected to.
+A browser already running elsewhere, such as the existing Chrome Docker service,
+is selected with `--browser http://chrome:9222` (or `NOVELKIT_BROWSER`). The library
+accepts `freewebnovel.WithRemoteBrowser("http://chrome:9222")` and
+`bqgrar.WithRemoteBrowser("http://chrome:9222")`. Only the source's tab is closed
+when done; the remote Chrome stays running and can be reconnected after a restart.
 
 If Cloudflare stops a headless browser, `--show-browser` opens a real window:
 pass the check by hand and the download carries on.
 
 The site has a single text per book — no competing translations — so there is
 no translation to choose, and the books come out in English.
+
+### bqgrar.cc
+
+Pass a book or chapter link; title search is not supported for this source.
+The site redirects chapter links through JavaScript to its current reader, so
+novelkit uses the same real Chrome transport as freewebnovel and waits for the
+rendered text. No separate HTTP downloader or browser service is needed.
+
+```sh
+# Check the first chapter through an existing Docker Chrome
+novelkit https://www.bqgrar.cc/info/94925/ --browser http://chrome:9222 --to 1 --yes
+```
+
+Books keep their Chinese titles and chapter headings, with Chinese EPUB labels.
+The chapter list follows the site's order and includes author notes. Bookmark
+controls and the site's trailing promotion are removed from the chapter text.
+The cache retains the rendered page so future cleanup fixes apply when rebuilding.
 
 ### Stopping and resuming
 
