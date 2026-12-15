@@ -372,7 +372,7 @@ func (s *Source) Chapter(ctx context.Context, bookID, editionID string, ci novel
 
 func (rc rawChapter) chapter(raw []byte) *novel.Chapter {
 	info := chapterInfo(rc.ID, rc.Title, rc.Index)
-	return &novel.Chapter{Info: info, Content: markup.HTML(rc.HTML), Raw: raw}
+	return &novel.Chapter{Info: info, Content: markup.HTML(dropWatermarks(rc.HTML)), Raw: raw}
 }
 
 // DecodeChapter implements novel.Source: it restores a chapter from the cache.
