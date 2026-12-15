@@ -275,19 +275,18 @@ func (s *Store) Plan(ctx context.Context, src novel.Source, req Request) (*Job, 
 		j.mu.Lock()
 		defer j.mu.Unlock()
 
-		// Keep what is downloaded, add the new chapters.
-		done := make(map[int]ChapterState, len(j.state.Chapters))
+		// Keep what is downloaded, add the new chapters. The list's names win
+		// over the stored ones: a chapter renamed upstream (or translated
+		// again) must not keep its old heading.
+		done := make(map[int]bool, len(j.state.Chapters))
 		for _, ch := range j.state.Chapters {
-			done[ch.Index] = ch
+			done[ch.Index] = ch.Done
 		}
 		next := make([]ChapterState, 0, len(chapters))
 		for _, ci := range chapters {
-			if prev, ok := done[ci.Index]; ok {
-				next = append(next, prev)
-				continue
-			}
 			next = append(next, ChapterState{
 				ID: ci.ID, Index: ci.Index, Volume: ci.Volume, Number: ci.Number, Name: ci.Name,
+				Done: done[ci.Index],
 			})
 		}
 

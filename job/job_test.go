@@ -26,6 +26,8 @@ type fakeSource struct {
 	failFrom atomic.Int64
 	fetches  atomic.Int64
 	chapters atomic.Int64
+	// firstName, when set, is the name the list now gives chapter 1.
+	firstName atomic.Value
 }
 
 type fakeChapter struct {
@@ -69,8 +71,12 @@ func (s *fakeSource) Chapters(_ context.Context, bookID, editionID string) ([]no
 	if editionID != "main" {
 		return nil, nil
 	}
+	first := "First"
+	if n, ok := s.firstName.Load().(string); ok {
+		first = n
+	}
 	return []novel.ChapterInfo{
-		{ID: "1", Index: 1, Volume: "1", Number: "1", Name: "First"},
+		{ID: "1", Index: 1, Volume: "1", Number: "1", Name: first},
 		{ID: "2", Index: 2, Volume: "1", Number: "2", Name: "Second"},
 		{ID: "3", Index: 3, Volume: "2", Number: "3", Name: "Third"},
 	}, nil
@@ -404,5 +410,31 @@ func TestForgetFetchesTheChapterAgain(t *testing.T) {
 	}
 	if err := j.Forget(99); err != nil {
 		t.Errorf("forgetting a chapter the job does not have: %v", err)
+	}
+}
+
+// A chapter renamed in the list takes the new name on the next plan, and
+// keeps what was downloaded for it.
+func TestPlanTakesRenamedChapters(t *testing.T) {
+	src, store := setup(t)
+	j := plan(t, store, src)
+	if err := j.Download(context.Background(), src, job.DownloadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	fetched := src.chapters.Load()
+
+	src.firstName.Store("Renamed")
+	st := plan(t, store, src).State()
+	if st.Chapters[0].Name != "Renamed" || !st.Chapters[0].Done {
+		t.Fatalf("chapter 1 after the rename: %+v", st.Chapters[0])
+	}
+	if st.Chapters[1].Name != "Second" || !st.Chapters[1].Done {
+		t.Errorf("an untouched chapter changed: %+v", st.Chapters[1])
+	}
+	if err := plan(t, store, src).Download(context.Background(), src, job.DownloadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if src.chapters.Load() != fetched {
+		t.Error("a rename made a downloaded chapter download again")
 	}
 }
