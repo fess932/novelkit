@@ -2,7 +2,9 @@ package job
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"time"
 
@@ -191,4 +193,27 @@ func (j *Job) LoadChapter(src novel.Source, index int) (*novel.Chapter, error) {
 		return nil, fmt.Errorf("job: chapter %d: %w", index, err)
 	}
 	return ch, nil
+}
+
+// Forget drops a downloaded chapter from the cache and marks it as missing, so
+// the next Download fetches it again. For a chapter whose text has changed at
+// the source, such as one translated anew. A chapter the job does not have is
+// not an error.
+func (j *Job) Forget(index int) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	found := false
+	for i := range j.state.Chapters {
+		if j.state.Chapters[i].Index == index {
+			j.state.Chapters[i].Done = false
+			found = true
+		}
+	}
+	if !found {
+		return nil
+	}
+	if err := os.Remove(j.chapterPath(index)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return j.save()
 }

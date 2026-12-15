@@ -382,3 +382,27 @@ func TestJobRejectsForeignSource(t *testing.T) {
 type renamedSource struct{ *fakeSource }
 
 func (r *renamedSource) ID() string { return "other" }
+
+func TestForgetFetchesTheChapterAgain(t *testing.T) {
+	src, store := setup(t)
+	j := plan(t, store, src)
+	if err := j.Download(context.Background(), src, job.DownloadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Forget(2); err != nil {
+		t.Fatal(err)
+	}
+	if p := j.Progress(); p.Done != 2 {
+		t.Fatalf("after forgetting one chapter, %d of %d are done", p.Done, p.Total)
+	}
+	before := src.chapters.Load()
+	if err := j.Download(context.Background(), src, job.DownloadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := src.chapters.Load() - before; got != 1 {
+		t.Errorf("fetched %d chapters, want only the forgotten one", got)
+	}
+	if err := j.Forget(99); err != nil {
+		t.Errorf("forgetting a chapter the job does not have: %v", err)
+	}
+}
