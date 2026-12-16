@@ -14,9 +14,9 @@ func TestReferences(t *testing.T) {
 	s := NewSource()
 	defer s.Close()
 	for raw, want := range map[string]string{
-		"https://www.bqgrar.cc/info/94925/":              "https://www.bqgrar.cc/info/94925/",
-		"bqgrar.cc/info/94925":                           "https://bqgrar.cc/info/94925/",
-		"https://m.bqgrar.cc/info/94925/1.html?x=1#text": "https://m.bqgrar.cc/info/94925/",
+		"https://www.bqgrar.cc/info/94925/":              "94925",
+		"bqgrar.cc/info/94925":                           "94925",
+		"https://m.bqgrar.cc/info/94925/1.html?x=1#text": "94925",
 		"https://www.bqg941.xyz/info/1/":                 "https://www.bqg941.xyz/info/1/",
 		"http://bqg78.com/info/1/2_3.html":               "http://bqg78.com/info/1/",
 		" https://WWW.BQG12345.NET/info/42? ":            "https://www.bqg12345.net/info/42/",
@@ -56,7 +56,7 @@ func TestDomainIsolationAndResume(t *testing.T) {
 	var registry novel.Registry
 	registry.Register(s)
 	ids := map[string]bool{}
-	for _, host := range []string{"bqgrar.cc", "bqg941.xyz", "bqg78.com", "bqgfuture.org"} {
+	for _, host := range []string{"bqg941.xyz", "bqg78.com", "bqgfuture.org"} {
 		link := "https://" + host + "/info/94925/"
 		src, id, err := registry.Resolve(link + "2.html?tracking=1#text")
 		if err != nil || src != s || ids[id] {

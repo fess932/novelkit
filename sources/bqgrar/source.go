@@ -70,6 +70,9 @@ func (s *Source) ParseRef(raw string) (string, bool) {
 	u.RawPath, u.RawQuery, u.Fragment, u.RawFragment = "", "", "", ""
 	u.ForceQuery = false
 	switch {
+	case m != nil && strings.TrimPrefix(strings.TrimPrefix(u.Host, "www."), "m.") == "bqgrar.cc":
+		// The default site keeps the numeric ID that jobs and translations were stored under.
+		return m[1], true
 	case m != nil:
 		u.Path = "/info/" + m[1] + "/"
 	case h != nil && (u.Path == "" || u.Path == "/"):
