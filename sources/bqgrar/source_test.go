@@ -13,9 +13,16 @@ import (
 func TestReferences(t *testing.T) {
 	s := NewSource()
 	defer s.Close()
-	for _, raw := range []string{"https://www.bqgrar.cc/info/94925/", "bqgrar.cc/info/94925", "https://m.bqgrar.cc/info/94925/1.html?x=1#text"} {
+	for raw, want := range map[string]string{
+		"https://www.bqgrar.cc/info/94925/":              "https://www.bqgrar.cc/info/94925/",
+		"bqgrar.cc/info/94925":                           "https://bqgrar.cc/info/94925/",
+		"https://m.bqgrar.cc/info/94925/1.html?x=1#text": "https://m.bqgrar.cc/info/94925/",
+		"https://www.bqg941.xyz/info/1/":                 "https://www.bqg941.xyz/info/1/",
+		"http://bqg78.com/info/1/2_3.html":               "http://bqg78.com/info/1/",
+		" https://WWW.BQG12345.NET/info/42? ":            "https://www.bqg12345.net/info/42/",
+	} {
 		id, ok := s.ParseRef(raw)
-		if !ok || id != "94925" || !s.Supports(raw) {
+		if !ok || id != want || !s.Supports(raw) {
 			t.Errorf("ParseRef(%q) = %q, %v", raw, id, ok)
 		}
 	}
@@ -38,6 +45,73 @@ func TestReferences(t *testing.T) {
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDomainIsolationAndResume(t *testing.T) {
+	s := NewSource()
+	defer s.Close()
+	var registry novel.Registry
+	registry.Register(s)
+	ids := map[string]bool{}
+	for _, host := range []string{"bqgrar.cc", "bqg941.xyz", "bqg78.com", "bqgfuture.org"} {
+		link := "https://" + host + "/info/94925/"
+		src, id, err := registry.Resolve(link + "2.html?tracking=1#text")
+		if err != nil || src != s || ids[id] {
+			t.Fatalf("resolve %s: %q, %v", link, id, err)
+		}
+		ids[id] = true
+		fixture := strings.Replace(bookFixture, "测试小说", host, 1)
+		p, err := parseBook(fixture, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.book.ID != id || p.book.URL != link || p.book.CoverURL != "https://"+host+"/bookimg/test.jpg" || len(p.chapters) != 3 {
+			t.Fatalf("wrong origin or chapters: %+v", p)
+		}
+		s.books[id] = p
+		// Persisting the ID alone must preserve the destination in a new process.
+		raw, err := json.Marshal(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var restored string
+		if err := json.Unmarshal(raw, &restored); err != nil {
+			t.Fatal(err)
+		}
+		fresh := NewSource()
+		got, ok := fresh.ParseRef(restored)
+		fresh.Close()
+		if !ok || got != id || bookURL(restored)+p.chapters[1].ID != link+"2.html" {
+			t.Fatalf("resume lost origin: %q", restored)
+		}
+	}
+	for id := range ids {
+		b, err := s.Book(context.Background(), id)
+		if err != nil || !strings.Contains(id, b.Title) {
+			t.Fatalf("book cache mixed domains: %+v, %v", b, err)
+		}
+	}
+	if bookURL("94925") != DefaultSiteURL+"/info/94925/" {
+		t.Fatal("legacy job URL changed")
+	}
+}
+
+func TestRejectUnrelatedDomainsAndInvalidIDs(t *testing.T) {
+	s := NewSource()
+	defer s.Close()
+	for _, host := range []string{"bqgrar.cc.evil.test", "evilbqg941.xyz", "bqg941.xyz.evil", "x.bqg78.com", "bqg78.com:8080", "bqg-78.com"} {
+		if s.Supports("https://" + host + "/info/1/") {
+			t.Errorf("accepted unrelated host %q", host)
+		}
+	}
+	for _, id := range []string{"../1", "https://evil.test/info/1/", "https://bqg78.com/info/1/?x=1", "https://bqg78.com/info/1/2.html", "https://bqg78.com/info/1/../2/"} {
+		if _, err := s.Book(context.Background(), id); !errors.Is(err, novel.ErrBadReference) {
+			t.Errorf("Book(%q): %v", id, err)
+		}
+		if _, err := s.Chapter(context.Background(), id, "", novel.ChapterInfo{ID: "1.html"}); err == nil {
+			t.Errorf("Chapter accepted %q", id)
+		}
 	}
 }
 

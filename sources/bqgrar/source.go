@@ -1,4 +1,4 @@
-// Package bqgrar reads Chinese novels from bqgrar.cc through a real Chrome.
+// Package bqgrar reads Chinese novels from the bqg family of sites through a real Chrome.
 // The site's chapter links redirect through JavaScript to its current reader;
 // the browser follows those redirects and waits for the rendered chapter.
 package bqgrar
@@ -68,9 +68,15 @@ func (s *Source) ParseRef(raw string) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	return m[1], true
+	// Keep the origin in the identifier: different domains can reuse book IDs.
+	u.Path = "/info/" + m[1] + "/"
+	u.RawPath, u.RawQuery, u.Fragment, u.RawFragment = "", "", "", ""
+	u.ForceQuery = false
+	return u.String(), true
 }
 
+// Match a whole hostname, not a substring such as bqgrar.cc.example.org.
+var siteHost = regexp.MustCompile(`^(?:(?:www|m)\.)?bqg[a-z0-9]*\.[a-z]{2,63}$`)
 var bookPath = regexp.MustCompile(`^/info/([0-9]+)(?:/?|/[0-9]+(?:_[0-9]+)?\.html)$`)
 var numericID = regexp.MustCompile(`^[0-9]+$`)
 var chapterID = regexp.MustCompile(`^[0-9]+(?:_[0-9]+)?\.html$`)
@@ -85,9 +91,26 @@ func siteURL(raw string) (*url.URL, bool) {
 		return nil, false
 	}
 	host := strings.ToLower(u.Hostname())
-	return u, host == "bqgrar.cc" || host == "www.bqgrar.cc" || host == "m.bqgrar.cc"
+	u.Host = strings.ToLower(u.Host)
+	return u, u.Port() == "" && siteHost.MatchString(host)
 }
-func bookURL(id string) string { return DefaultSiteURL + "/info/" + id + "/" }
+
+// Numeric identifiers are retained for jobs created before multi-domain support.
+// New identifiers are canonical book URLs and survive a fresh Source on resume.
+func bookURL(id string) string {
+	if numericID.MatchString(id) {
+		return DefaultSiteURL + "/info/" + id + "/"
+	}
+	u, ok := siteURL(id)
+	if !ok || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
+		return ""
+	}
+	m := bookPath.FindStringSubmatch(u.Path)
+	if m == nil || u.Path != "/info/"+m[1]+"/" {
+		return ""
+	}
+	return u.String()
+}
 func (s *Source) Search(context.Context, string) ([]novel.Book, error) {
 	return nil, novel.ErrUnsupported
 }
@@ -98,7 +121,7 @@ type bookPage struct {
 }
 
 func (s *Source) bookPage(ctx context.Context, id string) (*bookPage, error) {
-	if !numericID.MatchString(id) {
+	if bookURL(id) == "" {
 		return nil, fmt.Errorf("bqgrar: invalid book ID %q: %w", id, novel.ErrBadReference)
 	}
 	s.mu.Lock()
@@ -143,7 +166,7 @@ type rawChapter struct {
 }
 
 func (s *Source) Chapter(ctx context.Context, id, edition string, ci novel.ChapterInfo) (*novel.Chapter, error) {
-	if !numericID.MatchString(id) || !chapterID.MatchString(ci.ID) {
+	if bookURL(id) == "" || !chapterID.MatchString(ci.ID) {
 		return nil, fmt.Errorf("bqgrar: invalid chapter address %q/%q", id, ci.ID)
 	}
 	var page struct {
@@ -202,11 +225,25 @@ func (s *Source) Fetch(ctx context.Context, raw string) ([]byte, string, error) 
 	if target.Scheme != "https" && target.Scheme != "http" {
 		return nil, "", fmt.Errorf("bqgrar: invalid image URL %q", raw)
 	}
-	// Chapter redirects may leave the tab on a different origin. Return to the
-	// original site before fetching a cover so its cookies and CORS rules apply.
-	if !s.br.OnSite(DefaultSiteURL + "/") {
+	// Covers are resolved against their book's domain by parseBook. Return to
+	// that origin after a reader redirect, rather than the old default domain.
+	if u, ok := siteURL(target.String()); ok {
+		base = &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}
+	}
+	// A cover may live on a CDN, while its request still needs the book site's
+	// session. Book metadata is loaded again when resuming a job.
+	s.mu.Lock()
+	for _, p := range s.books {
+		if p.book.CoverURL == target.String() {
+			u, _ := url.Parse(p.book.URL)
+			base = &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}
+			break
+		}
+	}
+	s.mu.Unlock()
+	if !s.br.OnSite(base.String()) {
 		var ignored string
-		if err := s.br.Visit(ctx, DefaultSiteURL+"/", `() => !!document.body`, `() => ''`, &ignored); err != nil {
+		if err := s.br.Visit(ctx, base.String(), `() => !!document.body`, `() => ''`, &ignored); err != nil {
 			return nil, "", err
 		}
 	}

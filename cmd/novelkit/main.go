@@ -24,7 +24,7 @@ import (
 
 const help = `novelkit — download books into EPUB
 
-Sites: ranobelib.me (Russian), freewebnovel.com (English), bqgrar.cc (Chinese).
+Sites: ranobelib.me (Russian), freewebnovel.com (English), bqg* domains such as bqgrar.cc (Chinese).
 Browser sources need a real browser: an installed Chrome or Edge, or Chromium downloaded once.
 
 Usage:

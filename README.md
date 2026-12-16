@@ -12,7 +12,7 @@ source. Supported so far:
 | --- | --- | --- |
 | ranobelib.me | Russian | several translations per book; some titles need an account token |
 | freewebnovel.com | English | read through a real browser (see below) |
-| bqgrar.cc | Chinese | book links; rendered chapters through the same Chrome browser |
+| bqg* domains (bqgrar.cc, bqg941.xyz, bqg78.com, …) | Chinese | book links; rendered chapters through the same Chrome browser |
 
 ```sh
 go install github.com/fess932/novelkit/cmd/novelkit@latest   # the tool
@@ -139,12 +139,23 @@ pass the check by hand and the download carries on.
 The site has a single text per book — no competing translations — so there is
 no translation to choose, and the books come out in English.
 
-### bqgrar.cc
+### bqg family (bqgrar.cc, bqg941.xyz, bqg78.com, …)
 
 Pass a book or chapter link; title search is not supported for this source.
 The site redirects chapter links through JavaScript to its current reader, so
 novelkit uses the same real Chrome transport as freewebnovel and waits for the
 rendered text. No separate HTTP downloader or browser service is needed.
+
+Domains matching `bqg` + letters/digits + a top-level suffix are recognised
+automatically, including their `www` and `m` variants. They must use the same
+page layout and `/info/<book-id>/` links as bqgrar; this is not a universal parser
+for every site named bqg. No domain list or separate source is needed.
+
+The original domain stays in the book identifier, chapter addresses, cover URLs
+and saved job. For example, `bqgrar.cc/info/1/` and `bqg941.xyz/info/1/` are separate
+books, even if their numeric IDs match. Reader redirects do not replace that
+identity. Old jobs with a numeric identifier still use `www.bqgrar.cc`; novelkit
+does not guess a replacement domain for a dead link.
 
 ```sh
 # Check the first chapter through an existing Docker Chrome
@@ -207,7 +218,7 @@ translation, not the chapter numbers printed on the site.
 | `imagex` | scaling and re-compressing pictures | no |
 | `sources/ranobelib` | ranobelib.me | yes |
 | `sources/freewebnovel` | freewebnovel.com, through a browser | yes |
-| `sources/bqgrar` | bqgrar.cc, through a browser | yes |
+| `sources/bqgrar` | bqg* domains with the same layout, through a browser | yes |
 | `sources/all` | every source above, built with shared options and the language of its books; a program that takes its sources from here reads a new site with no change of its own | yes |
 | `cmd/novelkit` | the tool | — |
 

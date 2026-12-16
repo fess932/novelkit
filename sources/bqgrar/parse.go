@@ -75,6 +75,9 @@ func remove(n *html.Node, pred func(*html.Node) bool) {
 	}
 }
 func parseBook(raw, id string) (*bookPage, error) {
+	if bookURL(id) == "" {
+		return nil, fmt.Errorf("bqgrar: invalid book ID %q: %w", id, novel.ErrBadReference)
+	}
 	doc, err := html.Parse(strings.NewReader(raw))
 	if err != nil {
 		return nil, err
