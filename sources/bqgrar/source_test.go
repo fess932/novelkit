@@ -20,13 +20,15 @@ func TestReferences(t *testing.T) {
 		"https://www.bqg941.xyz/info/1/":                 "https://www.bqg941.xyz/info/1/",
 		"http://bqg78.com/info/1/2_3.html":               "http://bqg78.com/info/1/",
 		" https://WWW.BQG12345.NET/info/42? ":            "https://www.bqg12345.net/info/42/",
+		"https://www.bqg941.xyz/#/book/3668/":            "https://www.bqg941.xyz/#/book/3668/",
+		"www.bqg941.xyz/#/book/3668/12.html":             "https://www.bqg941.xyz/#/book/3668/",
 	} {
 		id, ok := s.ParseRef(raw)
 		if !ok || id != want || !s.Supports(raw) {
 			t.Errorf("ParseRef(%q) = %q, %v", raw, id, ok)
 		}
 	}
-	for _, raw := range []string{"https://bqgrar.cc/", "https://bqgrar.cc/info/94925/garbage", "https://bqgrar.cc/info/94925/1.html/extra", "https://bqgrar.cc.evil.test/info/94925/", "https://evil.test/info/94925/", "ftp://bqgrar.cc/info/94925/", "https://user@bqgrar.cc/info/94925/", "https://bqgrar.cc/info/../1.html"} {
+	for _, raw := range []string{"https://bqgrar.cc/", "https://bqgrar.cc/info/94925/garbage", "https://bqgrar.cc/info/94925/1.html/extra", "https://bqgrar.cc.evil.test/info/94925/", "https://evil.test/info/94925/", "ftp://bqgrar.cc/info/94925/", "https://user@bqgrar.cc/info/94925/", "https://bqgrar.cc/info/../1.html", "https://www.bqg941.xyz/#/book/x/", "https://www.bqg941.xyz/a/#/book/3668/", "https://www.bqg941.xyz/#/book/3668/1.html/x"} {
 		if id, ok := s.ParseRef(raw); ok {
 			t.Errorf("accepted %q: %q", raw, id)
 		}
@@ -206,5 +208,28 @@ func TestCleanupPreservesNarrative(t *testing.T) {
 	got, err := parseChapter(`<div id="chaptercontent">他说：“请收藏本站：这几个字不属于我们的故事。”<br><br>结束。</div>`)
 	if err != nil || !strings.Contains(got, "他说") {
 		t.Fatalf("narrative lost: %s, %v", got, err)
+	}
+}
+
+func TestHashRoutedMirror(t *testing.T) {
+	id := "https://www.bqg941.xyz/#/book/3668/"
+	page := `<html><body><div class="info"><h1>脑洞大爆炸</h1></div><div class="listmain"><dl>
+<dd><a href="javascript:booklist(id);">↓倒序</a></dd>
+<dd><a href="/#/book/3668/1.html">第一章 伽马射线暴</a></dd>
+<dd><a href="/#/book/3668/2.html">第二章 脑洞</a></dd>
+<dd><a href="/#/book/1/3.html">another book</a></dd>
+</dl></div></body></html>`
+	p, err := parseBook(page, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.book.Title != "脑洞大爆炸" || len(p.chapters) != 2 || p.chapters[1].ID != "2.html" {
+		t.Fatalf("wrong book: %+v", p)
+	}
+	if got := chapterURL(id, "2.html"); got != "https://www.bqg941.xyz/?2.html#/book/3668/2.html" {
+		t.Fatalf("chapter URL %q", got)
+	}
+	if got := chapterURL("https://www.bqgrar.cc/info/94925/", "2.html"); got != "https://www.bqgrar.cc/info/94925/2.html" {
+		t.Fatalf("chapter URL %q", got)
 	}
 }

@@ -136,8 +136,12 @@ func parseBook(raw, id string) (*bookPage, error) {
 		if u.Hostname() != base.Hostname() {
 			return
 		}
-		chapter := strings.TrimPrefix(u.Path, base.Path)
-		if chapter == u.Path || !chapterID.MatchString(chapter) || seen[chapter] {
+		have, prefix := u.Path, base.Path
+		if base.Fragment != "" {
+			have, prefix = u.Fragment, base.Fragment
+		}
+		chapter := strings.TrimPrefix(have, prefix)
+		if chapter == have || !chapterID.MatchString(chapter) || seen[chapter] {
 			return
 		}
 		seen[chapter] = true

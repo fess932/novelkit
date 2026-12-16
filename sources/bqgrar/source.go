@@ -65,19 +65,25 @@ func (s *Source) ParseRef(raw string) (string, bool) {
 		return "", false
 	}
 	m := bookPath.FindStringSubmatch(u.Path)
-	if m == nil {
-		return "", false
-	}
+	h := hashPath.FindStringSubmatch(u.Fragment)
 	// Keep the origin in the identifier: different domains can reuse book IDs.
-	u.Path = "/info/" + m[1] + "/"
 	u.RawPath, u.RawQuery, u.Fragment, u.RawFragment = "", "", "", ""
 	u.ForceQuery = false
+	switch {
+	case m != nil:
+		u.Path = "/info/" + m[1] + "/"
+	case h != nil && (u.Path == "" || u.Path == "/"):
+		u.Path, u.Fragment = "/", "/book/"+h[1]+"/"
+	default:
+		return "", false
+	}
 	return u.String(), true
 }
 
 // Match a whole hostname, not a substring such as bqgrar.cc.example.org.
 var siteHost = regexp.MustCompile(`^(?:(?:www|m)\.)?bqg[a-z0-9]*\.[a-z]{2,63}$`)
 var bookPath = regexp.MustCompile(`^/info/([0-9]+)(?:/?|/[0-9]+(?:_[0-9]+)?\.html)$`)
+var hashPath = regexp.MustCompile(`^/book/([0-9]+)(?:/?|/[0-9]+(?:_[0-9]+)?\.html)$`)
 var numericID = regexp.MustCompile(`^[0-9]+$`)
 var chapterID = regexp.MustCompile(`^[0-9]+(?:_[0-9]+)?\.html$`)
 
@@ -102,14 +108,31 @@ func bookURL(id string) string {
 		return DefaultSiteURL + "/info/" + id + "/"
 	}
 	u, ok := siteURL(id)
-	if !ok || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
+	if !ok || u.RawQuery != "" || u.ForceQuery || u.RawPath != "" {
 		return ""
+	}
+	if u.Fragment != "" {
+		h := hashPath.FindStringSubmatch(u.Fragment)
+		if h == nil || u.Path != "/" || u.Fragment != "/book/"+h[1]+"/" {
+			return ""
+		}
+		return u.String()
 	}
 	m := bookPath.FindStringSubmatch(u.Path)
 	if m == nil || u.Path != "/info/"+m[1]+"/" {
 		return ""
 	}
 	return u.String()
+}
+
+// A hash-routed mirror changes only the fragment between chapters, which would
+// keep the old DOM; the query makes every chapter a document navigation.
+func chapterURL(id, chapter string) string {
+	b := bookURL(id)
+	if base, page, ok := strings.Cut(b, "#"); ok {
+		return base + "?" + chapter + "#" + page + chapter
+	}
+	return b + chapter
 }
 func (s *Source) Search(context.Context, string) ([]novel.Book, error) {
 	return nil, novel.ErrUnsupported
@@ -176,7 +199,7 @@ func (s *Source) Chapter(ctx context.Context, id, edition string, ci novel.Chapt
 	// Visiting the original URL forces a document navigation, even when the
 	// reader's final destination uses a hash route. We never reuse an old DOM.
 	ready := `() => { const c = document.querySelector('#chaptercontent'); return !!c && c.textContent.trim().length > 0 && !/^\s*(加载中|正在加载|Loading)/i.test(c.textContent); }`
-	if err := s.br.Visit(ctx, bookURL(id)+ci.ID, ready, `() => ({html: document.documentElement.outerHTML, url: location.href})`, &page); err != nil {
+	if err := s.br.Visit(ctx, chapterURL(id, ci.ID), ready, `() => ({html: document.documentElement.outerHTML, url: location.href})`, &page); err != nil {
 		return nil, wrapError(err)
 	}
 	_, err := parseChapter(page.HTML)
