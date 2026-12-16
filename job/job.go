@@ -413,6 +413,23 @@ func (j *Job) fetchCover(ctx context.Context, src novel.Source, url string) erro
 	return j.save()
 }
 
+// SetCover replaces the book's cover with data, also on a book its site gave
+// none; nil drops it. The next Plan fetches the site's cover again, if any.
+func (j *Job) SetCover(data []byte, ext string) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if data == nil {
+		j.state.Cover = nil
+		return j.save()
+	}
+	name := "cover." + ext
+	if err := writeFileAtomic(j.assetPath(name), data); err != nil {
+		return err
+	}
+	j.state.Cover = &Asset{File: name, Ext: ext}
+	return j.save()
+}
+
 // save writes job.json. Called with j.mu held.
 func (j *Job) save() error {
 	j.state.UpdatedAt = time.Now()

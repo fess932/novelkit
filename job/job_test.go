@@ -468,3 +468,21 @@ func TestPlanTakesRenamedChapters(t *testing.T) {
 		t.Error("a rename made a downloaded chapter download again")
 	}
 }
+
+func TestSetCover(t *testing.T) {
+	src, store := setup(t)
+	j := plan(t, store, src)
+	if err := j.SetCover([]byte("own"), "jpg"); err != nil {
+		t.Fatal(err)
+	}
+	st := j.State()
+	if st.Cover == nil || st.Cover.File != "cover.jpg" {
+		t.Fatalf("cover: %+v", st.Cover)
+	}
+	if got, _ := os.ReadFile(filepath.Join(j.Dir(), "assets", "cover.jpg")); string(got) != "own" {
+		t.Errorf("asset: %q", got)
+	}
+	if err := j.SetCover(nil, ""); err != nil || j.State().Cover != nil {
+		t.Fatalf("dropping the cover: %v", err)
+	}
+}
