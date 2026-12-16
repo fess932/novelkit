@@ -106,7 +106,16 @@ func parseBook(raw, id string) (*bookPage, error) {
 		p.book.Genres = []string{g}
 	}
 	base, _ := url.Parse(bookURL(id))
-	if image, err := url.Parse(meta["og:image"]); err == nil && image.String() != "" {
+	cover := meta["og:image"]
+	if cover == "" {
+		// Hash-routed mirrors render no meta tags; the cover is the book box's image.
+		if box := find(doc, func(n *html.Node) bool { return hasClass(n, "info") }); box != nil {
+			if img := find(box, func(n *html.Node) bool { return n.Type == html.ElementNode && n.Data == "img" }); img != nil {
+				cover = attr(img, "src")
+			}
+		}
+	}
+	if image, err := url.Parse(cover); err == nil && image.String() != "" {
 		p.book.CoverURL = base.ResolveReference(image).String()
 	}
 	desc := find(doc, func(n *html.Node) bool { return hasClass(n, "intro") })
