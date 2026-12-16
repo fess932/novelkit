@@ -213,7 +213,7 @@ func TestCleanupPreservesNarrative(t *testing.T) {
 
 func TestHashRoutedMirror(t *testing.T) {
 	id := "https://www.bqg941.xyz/#/book/3668/"
-	page := `<html><body><div class="info"><div class="cover"><img src="//www.bqg941.xyz/bookimg/3/3668.jpg"></div><h1>脑洞大爆炸</h1></div><div class="listmain"><dl>
+	page := `<html><body><div class="info"><div class="cover"><img src="//www.bqg941.xyz/bookimg/3/3668.jpg"></div><h1>脑洞大爆炸</h1><div class="small"><span>作者：魔性沧月</span></div></div><div class="listmain"><dl>
 <dd><a href="javascript:booklist(id);">↓倒序</a></dd>
 <dd><a href="/#/book/3668/1.html">第一章 伽马射线暴</a></dd>
 <dd><a href="/#/book/3668/2.html">第二章 脑洞</a></dd>
@@ -223,7 +223,7 @@ func TestHashRoutedMirror(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.book.Title != "脑洞大爆炸" || len(p.chapters) != 2 || p.chapters[1].ID != "2.html" || p.book.CoverURL != "https://www.bqg941.xyz/bookimg/3/3668.jpg" {
+	if p.book.Title != "脑洞大爆炸" || len(p.chapters) != 2 || p.chapters[1].ID != "2.html" || p.book.CoverURL != "https://www.bqg941.xyz/bookimg/3/3668.jpg" || len(p.book.Authors) != 1 || p.book.Authors[0] != "魔性沧月" {
 		t.Fatalf("wrong book: %+v", p)
 	}
 	if got := chapterURL(id, "2.html"); got != "https://www.bqg941.xyz/?2.html#/book/3668/2.html" {

@@ -99,7 +99,15 @@ func parseBook(raw, id string) (*bookPage, error) {
 		return nil, fmt.Errorf("bqgrar: book %s has no title", id)
 	}
 	p := &bookPage{book: novel.Book{ID: id, Title: title, Language: Language, URL: bookURL(id)}}
-	if a := meta["og:novel:author"]; a != "" {
+	a := meta["og:novel:author"]
+	if a == "" {
+		if n := find(doc, func(n *html.Node) bool {
+			return n.Type == html.TextNode && authorLabel.MatchString(n.Data)
+		}); n != nil {
+			a = strings.TrimSpace(authorLabel.ReplaceAllString(n.Data, ""))
+		}
+	}
+	if a != "" {
 		p.book.Authors = []string{a}
 	}
 	if g := meta["og:novel:category"]; g != "" {
@@ -165,6 +173,7 @@ func parseBook(raw, id string) (*bookPage, error) {
 	return p, nil
 }
 
+var authorLabel = regexp.MustCompile(`^\s*作\s*者\s*[：:]\s*`)
 var paragraphBreak = regexp.MustCompile(`(?i)(?:<br\s*/?>\s*){2,}`)
 
 func parseChapter(raw string) (string, error) {
